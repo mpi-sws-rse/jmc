@@ -236,6 +236,39 @@ are not stated.
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
 
+## Obligations and cutoff runs
+
+`ObligationRunner` checks a program of state machines step by step from templates. A cutoff run explores a program with
+`must` and stops a process when its declared states repeat. It is a prototype that only JMC's own code can start today.
+Both answers hold only under premises.
+
+- **What SAFE assumes.** The result line of a cutoff run with the verdict SAFE ends with "assuming" and the labels of the
+  premises, such as (A-det) and (O-D). The text of each premise is printed directly above the line.
+- **A process must be a function of its arguments**, that is, of its state and the answers that it gets. JMC does not
+  detect every program that breaks this. For example, a process may not read a static field that is not final. In a
+  class that the agent rewrites, JMC sees the read and refuses the run, except with
+  `instrumentationLevel=sync_points_only`. In a class that the agent does not rewrite, and in a run without the agent,
+  it does not see it, and "PROVED" or SAFE can be wrong.
+- **With or without the agent.** `ObligationRunner` runs both ways. A cutoff run gives SAFE or UNSAFE only without the
+  agent; with it the answer is UNKNOWN(ISOLATION_RUN) instead. "PROVED" does not say whether the agent was there, and SAFE
+  does not say that it was absent.
+- **A message that can name the wrong cause.** After an obligation that JMC has refused, the next ones of the same
+  report, and later runs in the same JVM, can be UNSUPPORTED with "the static initialiser of K may have failed earlier
+  in this JVM, which then never runs it again; use a new JVM". JMC says so for every class of the program that has a
+  static initialiser and was not yet initialised then. The class K may be untouched and correct. Look at the first
+  refusal in the report, and at the end of the message after "What happened"; then run the program in a new JVM.
+- **The time limits of a cutoff run** hold for a phase: 30 s for the set-up, 60 s for each iteration and 10 s for the
+  tear-down, by default. The last search for further work, which finds none, counts as an iteration. By default nothing
+  limits the whole run: one with k iterations can take about k times the limit of an iteration. `withTotal` sets a limit for
+  the whole run. When a limit passes, the answer is UNKNOWN(TIME). JMC promises an end after a phase stops making progress,
+  not a length of the run.
+- **A nearly full heap.** If JMC stops the check because the heap is nearly full, an obligation answers INTERNAL_ERROR with
+  "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with "missing: exhausted". Neither names the heap; the
+  warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
+- **One cutoff run in a JVM.** A second one is refused, also after the first has ended, and so is one after another
+  check. If two threads start one at once, only one runs, and it can answer UNKNOWN because of the other's attempt.
+  Start each in a JVM of its own.
+
 ## Threads that JMC does not control
 
 JMC controls main, the threads that instrumented code makes with `new Thread` or with an instrumented subclass of it, and
