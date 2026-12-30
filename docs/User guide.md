@@ -228,7 +228,8 @@ check finds no failure, the log says "completed, assuming ..." with the assumpti
   action in the order Java gives the volatile accesses and the locks.
 
 A check that is incomplete, or that ends at its time limit, states the assumption too. A failure is reported without it.
-When `must` splits a check over several JVMs, the launcher prints the limits of all of them, but not their assumptions.
+When `must` splits a check over several JVMs, the launcher prints the limits of all of them; the assumptions of the workers
+are not stated.
 
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
