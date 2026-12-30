@@ -63,6 +63,16 @@ class ThreadsAfterMainTest {
         }
     }
 
+    /** The clean-up of a process still runs when its check has failed. */
+    @Test
+    void theNextCheckDoesNotSeeTheWriteOfAProcess() throws Exception {
+        String message =
+                assertThrows(JmcCheckerException.class, () -> check("must", 20, "process of a failed check"))
+                        .getMessage();
+        assertTrue(message.contains("had not ended"), message);
+        check("must", 20, "looks twice");
+    }
+
     @Test
     void theNextExecutionDoesNotSeeTheWriteOfADaemon() throws Exception {
         assertEquals(20, check("mp-random", 20, "daemon writes late").getTotalIterations());

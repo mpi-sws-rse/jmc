@@ -5,6 +5,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.api.mp.Channel;
 import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
+import org.mpi_sws.jmc.mp.events.MpMessage;
 
 /** Programs whose main ends while other threads wait. */
 final class ThreadsAfterMainPrograms {
@@ -13,6 +14,9 @@ final class ThreadsAfterMainPrograms {
     private static int written = 0;
 
     private ThreadsAfterMainPrograms() {}
+
+    /** A message without a content. */
+    record Ready() implements MpMessage {}
 
     /** What a thread waits for. Nobody sets it. */
     private static final class Never {
@@ -173,6 +177,35 @@ final class ThreadsAfterMainPrograms {
                 // The end of runMain ends the daemon: main must not look at its writes any more.
                 return;
             }
+            case "process of a failed check" -> {
+                MpProcess.runMain(
+                        () -> {
+                            MpProcess.Handle other =
+                                    MpProcess.spawn("other", () -> Channel.recv(CommunicationModel.ASYN));
+                            MpProcess.spawn(
+                                    "waits",
+                                    () -> {
+                                        Channel.send(CommunicationModel.ASYN, other.tid(), new Ready());
+                                        try {
+                                            Channel.recv(CommunicationModel.ASYN);
+                                        } finally {
+                                            PlainLocks.sleep(1500);
+                                            written = 1;
+                                        }
+                                    });
+                            other.await();
+                            // Not awaiting the other process is the failure.
+                        });
+            }
+            case "looks twice" ->
+                // The write of the check before is due between the two looks.
+                MpProcess.runMain(
+                        () -> {
+                            PlainLocks.sleep(1000);
+                            if (written != 0) {
+                                throw new AssertionError("a process of an earlier check has written");
+                            }
+                        });
             case "process ends late" -> {
                 MpProcess.spawn(
                         "waits",
