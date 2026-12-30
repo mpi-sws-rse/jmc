@@ -3818,7 +3818,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
                 super.updateEvent(event);
                 Long task = stableOfRuntime.get(runtimeTask);
                 if (task != null) {
-                    pendingNotStarted.remove(task);
+                    // In the program it is never started, and is reported so if it was only created.
                     stopped.add(task);
                 }
                 throw HaltTaskException.blocked(runtimeTask);

@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.test.mpmem;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
@@ -17,14 +16,12 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
-import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 /**
  * Shared memory that a process writes in a {@code finally} block after its assumption has failed, under {@code must}.
- * {@link MpProcess#assume} stands for a receive that nothing matches: the process waits for ever, the block is no part of
- * the execution, and an access to shared memory in it is refused. After {@link JmcAssume#assume} the block counts as in
- * Java.
+ * The process waits there for ever, and the block is no part of the execution. The same holds after {@link
+ * JmcAssume#assume}.
  */
 public class HaltedProcessMemoryTest {
 
@@ -74,58 +71,35 @@ public class HaltedProcessMemoryTest {
         return new TreeSet<>(seen);
     }
 
-    private static void waitsForEver() {
-        MpProcess.assume(false);
-    }
-
-    private static void fails() {
-        JmcAssume.assume(false);
-    }
-
-    /** As a send there: refused by name, because Java never comes to the block. */
-    private static void refused(String what, Consumer<Shared> write) {
-        JmcCheckerException e =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () -> read(HaltedProcessMemoryTest::waitsForEver, write, s -> s.field));
-        assertTrue(e.getMessage().contains("task m/0 raised " + what + " after process m/0 was blocked"), e.getMessage());
+    /** No process sees the write, whichever assumption has failed. */
+    private static void notSeen(Consumer<Shared> write, ToIntFunction<Shared> read) throws Exception {
+        assertEquals(Set.of(0), read(() -> MpProcess.assume(false), write, read));
+        assertEquals(Set.of(0), read(() -> JmcAssume.assume(false), write, read));
     }
 
     @Test
-    void aFieldWrittenWhileTheProcessWaitsForEver() {
-        refused("a write to shared memory", s -> s.field = 1);
+    void aField() throws Exception {
+        notSeen(s -> s.field = 1, s -> s.field);
     }
 
     @Test
-    void anElementWrittenWhileTheProcessWaitsForEver() {
-        // The array itself is read first.
-        refused("a read of shared memory", s -> s.array[1] = 1);
+    void anElement() throws Exception {
+        notSeen(s -> s.array[1] = 1, s -> s.array[1]);
     }
 
     @Test
-    void anAtomicSetWhileTheProcessWaitsForEver() {
-        refused("a read of shared memory", s -> s.atomic.set(1));
+    void anAtomicThatIsSet() throws Exception {
+        notSeen(s -> s.atomic.set(1), s -> s.atomic.get());
     }
 
     @Test
-    void anAtomicUpdatedWhileTheProcessWaitsForEver() {
-        refused("a read of shared memory", s -> s.atomic.incrementAndGet());
+    void anAtomicThatIsUpdated() throws Exception {
+        notSeen(s -> s.atomic.incrementAndGet(), s -> s.atomic.get());
     }
 
-    /** The program sees 0 before the write and 1 after it. */
+    /** The control: without an assumption that fails, the write is seen. */
     @Test
-    void aFieldWrittenAfterAFailedAssumptionCounts() throws Exception {
-        assertEquals(Set.of(0, 1), read(HaltedProcessMemoryTest::fails, s -> s.field = 1, s -> s.field));
-    }
-
-    @Test
-    void anElementWrittenAfterAFailedAssumptionCounts() throws Exception {
-        assertEquals(Set.of(0, 1), read(HaltedProcessMemoryTest::fails, s -> s.array[1] = 1, s -> s.array[1]));
-    }
-
-    @Test
-    void anAtomicUpdatedAfterAFailedAssumptionCounts() throws Exception {
-        assertEquals(
-                Set.of(0, 1), read(HaltedProcessMemoryTest::fails, s -> s.atomic.incrementAndGet(), s -> s.atomic.get()));
+    void withoutAFailedAssumption() throws Exception {
+        assertEquals(Set.of(0, 1), read(() -> JmcAssume.assume(true), s -> s.field = 1, s -> s.field));
     }
 }

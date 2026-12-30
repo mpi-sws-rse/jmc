@@ -1,7 +1,5 @@
 package org.mpi_sws.jmc.test.mp;
 
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.locks.LockSupport;
@@ -23,7 +21,7 @@ public class HaltedProcessRefusalTest {
 
     record One() implements MpMessage {}
 
-    /** The send after the call is missing in JMC. */
+    /** Main would fail if it got the message of the clean-up. */
     private static void haltedProcessCalls(Runnable call) {
         Tid main = MpProcess.self();
         MpProcess.Handle process =
@@ -37,21 +35,21 @@ public class HaltedProcessRefusalTest {
                                 Channel.send(CommunicationModel.P2P, main, new One());
                             }
                         });
+        Channel.recv(CommunicationModel.P2P);
         process.await();
+        throw new AssertionError("main got the message");
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"must", "mp-random"})
-    void aSemaphore(String strategy) {
-        JmcCheckerException e = failure(strategy, () -> new Semaphore(1));
-        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    void aSemaphore(String strategy) throws Exception {
+        check(strategy, () -> haltedProcessCalls(() -> new Semaphore(1)));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"must", "mp-random"})
-    void park(String strategy) {
-        JmcCheckerException e = failure(strategy, () -> LockSupport.parkNanos(1));
-        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    void park(String strategy) throws Exception {
+        check(strategy, () -> haltedProcessCalls(() -> LockSupport.parkNanos(1)));
     }
 
     /** A daemon that waits for ever: Java never comes to its {@code finally} block, so nothing is refused there. */
@@ -71,10 +69,6 @@ public class HaltedProcessRefusalTest {
                                                         new Semaphore(1);
                                                     }
                                                 })));
-    }
-
-    private static JmcCheckerException failure(String strategy, Runnable call) {
-        return assertThrows(JmcCheckerException.class, () -> check(strategy, () -> haltedProcessCalls(call)));
     }
 
     private static void check(String strategy, Runnable program) throws JmcCheckerException {

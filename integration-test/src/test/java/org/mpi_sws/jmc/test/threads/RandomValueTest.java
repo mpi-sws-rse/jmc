@@ -77,20 +77,17 @@ public class RandomValueTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"must"})
-    void theNumberOfAHaltedThreadIsRefused(String strategy) {
-        JmcCheckerException e =
-                failure(
-                        strategy,
-                        () -> {
-                            try {
-                                JmcAssume.assume(false);
-                            } finally {
-                                new JmcRandom().nextInt(2);
-                            }
-                        });
-        assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
-        assertTrue(e.getMessage().contains("RANDOM_VALUE"), e.getMessage());
+    @ValueSource(strings = {"must", "trust"})
+    void aNumberInTheCleanUpIsNotRefused(String strategy) throws Exception {
+        check(
+                strategy,
+                () -> {
+                    try {
+                        JmcAssume.assume(false);
+                    } finally {
+                        new JmcRandom().nextInt(2);
+                    }
+                });
     }
 
     /** Counts the numbers that tasks got after the end of an execution. No model checker sees the field. */
