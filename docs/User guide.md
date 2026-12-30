@@ -377,7 +377,8 @@ limit names code in which JMC does not see all accesses: an enum that calls a me
 and a method that is too large for the added code. A class with a finalizer has a limit of its own. Nothing is said about
 an array that a library uses, for example in `InputStream.read`, about an enum with `readValues=true`, or with the
 instrumentation level `sync_points_only`; and of one array only the last 256 separate ranges of accesses are compared. Two threads
-whose order comes only from `Thread.isAlive()` or `getState()` get the limit although they do not race. `pct` switches threads at a few places only, so it needs more executions to show
+whose order comes only from `Thread.isAlive()`, from `getState()`, or from a lock that is taken in code that JMC does not
+see get the limit although they do not race. `pct` switches threads at a few places only, so it needs more executions to show
 the race.
 
 To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option
