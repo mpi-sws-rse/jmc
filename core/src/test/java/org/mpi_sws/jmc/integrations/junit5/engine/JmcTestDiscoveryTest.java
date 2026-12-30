@@ -32,6 +32,7 @@ import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
 import org.mpi_sws.jmc.annotations.JmcCheckConfiguration;
 
+import java.io.File;
 import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -550,6 +551,28 @@ class JmcTestDiscoveryTest {
         assertEquals(List.of(), warningsOfSelection(sample, "selectedHelper"));
     }
 
+    @Test
+    void selectedTestOfAnotherEngine_causesNoWarning() throws Exception {
+        String jupiter = "@org.junit.jupiter.api.";
+        for (String test :
+                List.of(
+                        jupiter + "Test public void ofJupiter() {}",
+                        jupiter + "RepeatedTest(2) public void ofJupiter() {}")) {
+            Class<?> sample =
+                    compile(NO_ANNOTATION, CONFIG + "public void realTest() {}", test);
+            assertNotFound(sample, sample.getDeclaredMethod("ofJupiter"));
+            assertEquals(List.of(), warningsOfSelection(sample, "ofJupiter"), test);
+        }
+        // with the annotation on the class, a method that returns nothing would be a test of JMC too
+        Class<?> sample =
+                compile(
+                        CONFIG,
+                        "public void realTest() {}",
+                        jupiter + "TestFactory public Object ofJupiter() { return null; }");
+        assertNotFound(sample, sample.getDeclaredMethod("ofJupiter"));
+        assertEquals(List.of(), warningsOfSelection(sample, "ofJupiter"));
+    }
+
     private static List<String> warningsOfSelection(Class<?> sample, String method) {
         WarningCapture capture = new WarningCapture();
         capture.around(
@@ -758,6 +781,47 @@ class JmcTestDiscoveryTest {
         }
     }
 
+    /** The plain name would look like the method of the subclass, which does not run. */
+    @Test
+    void testHiddenByAMethodThatIsNoTest_isDisplayedWithItsDeclaringClass() throws Exception {
+        for (String visibility : List.of("", "private ")) {
+            Class<?> sub =
+                    compileHierarchy(
+                            NO_ANNOTATION, "b", CONFIG + visibility, visibility, "none");
+            DiscoverySelector selector = DiscoverySelectors.selectClass(sub);
+
+            assertEquals(
+                    Map.of(
+                            "a.Base.same",
+                            "[engine:jmc-test-engine]/[class:b.Sub]/[method:a.Base.same]"),
+                    idByDisplayName(selector));
+            Run run = run(selector);
+            assertAllSuccessful(run);
+            assertEquals(List.of("Base"), log(sub));
+            assertSameAsInTheClass(sub, sub.getSuperclass().getDeclaredMethod("same"));
+
+            Run ofSub = run(DiscoverySelectors.selectMethod(sub, sub.getDeclaredMethod("same")));
+            assertEquals(List.of(), ofSub.found);
+            assertEquals(Map.of(), ofSub.results);
+        }
+    }
+
+    /** The bridge has the same signature, but it calls the inherited method. */
+    @Test
+    void inheritedTestWithABridge_hasThePlainNameAndId() throws Exception {
+        Class<?> sample =
+                compileWithSuperclass(
+                        NO_ANNOTATION,
+                        "Base",
+                        "class Base { " + CONFIG + "public void inherited() {} }");
+        assertTrue(sample.getDeclaredMethod("inherited").isBridge(), "the sample has no bridge");
+        assertEquals(
+                Map.of(
+                        "inherited",
+                        "[engine:jmc-test-engine]/[class:samples.Sample]/[method:inherited]"),
+                idByDisplayName(DiscoverySelectors.selectClass(sample)));
+    }
+
     @Test
     void inheritedTestThatIsNotHidden_hasThePlainNameAndId() throws Exception {
         for (String onClass : List.of(CONFIG, NO_ANNOTATION)) {
@@ -801,6 +865,26 @@ class JmcTestDiscoveryTest {
             assertSameAsInTheClass(sample, sample.getSuperclass().getDeclaredMethod("same"));
             assertSameAsInTheClass(sample, sample.getInterfaces()[0].getDeclaredMethod("same"));
         }
+    }
+
+    /** A call of the default method runs the method of the superclass, which is no test. */
+    @Test
+    void defaultMethodReplacedByAMethodThatIsNoTest_isNotFound() throws Exception {
+        Class<?> sample =
+                compileWithSuperclass(
+                        NO_ANNOTATION,
+                        "Base implements Own",
+                        "public class Base {\n"
+                                + "public void same() { Sample.LOG.add(\"Base\"); }\n"
+                                + "}\n"
+                                + "interface Own {\n"
+                                + CONFIG
+                                + "default void same() { Sample.LOG.add(\"Own\"); }\n"
+                                + "}",
+                        CONFIG + "public void realTest() {}");
+        assertNotFound(sample, sample.getSuperclass().getDeclaredMethod("same"));
+        assertNotFound(sample, sample.getInterfaces()[0].getDeclaredMethod("same"));
+        assertFalse(log(sample).contains("Base"), "log: " + log(sample));
     }
 
     /** Two loaders give two classes of one name, whose tests have the same ids. */
@@ -906,16 +990,27 @@ class JmcTestDiscoveryTest {
             String visibility,
             String violator)
             throws Exception {
+        String modifiers = onMethod + visibility;
+        return compileHierarchy(onClass, packageOfSub, modifiers, modifiers, violator);
+    }
+
+    private Class<?> compileHierarchy(
+            String onClass,
+            String packageOfSub,
+            String modifiersInBase,
+            String modifiersInSub,
+            String violator)
+            throws Exception {
         String base =
                 "public class Base {\n"
                         + "    public static final List<String> LOG =\n"
                         + "            Collections.synchronizedList(new ArrayList<>());\n"
-                        + sameMethod("Base", onMethod + visibility, violator)
+                        + sameMethod("Base", modifiersInBase, violator)
                         + "}\n";
         String sub =
                 onClass
                         + "public class Sub extends a.Base {\n"
-                        + sameMethod("Sub", onMethod + visibility, violator)
+                        + sameMethod("Sub", modifiersInSub, violator)
                         + "}\n";
         return compileFiles(
                         Map.of(
@@ -1273,21 +1368,15 @@ class JmcTestDiscoveryTest {
     private ClassLoader compileFiles(Map<String, String> sources) throws Exception {
         closeSamples();
         Path root = Files.createTempDirectory(dir, "samples");
-        // The only library of the samples is JMC itself.
-        Path jmc =
-                Path.of(
-                        JmcCheckConfiguration.class
-                                .getProtectionDomain()
-                                .getCodeSource()
-                                .getLocation()
-                                .toURI());
+        String libraries =
+                placeOf(JmcCheckConfiguration.class) + File.pathSeparator + placeOf(Test.class);
         Path classes = Files.createDirectory(root.resolve("classes"));
         List<String> arguments =
                 new ArrayList<>(
                         List.of(
                                 "-proc:none",
                                 "-classpath",
-                                jmc.toString(),
+                                libraries,
                                 "-d",
                                 classes.toString()));
         for (Map.Entry<String, String> source : sources.entrySet()) {
@@ -1303,5 +1392,9 @@ class JmcTestDiscoveryTest {
                 new URLClassLoader(
                         new URL[] {classes.toUri().toURL()}, getClass().getClassLoader());
         return samples;
+    }
+
+    private static Path placeOf(Class<?> c) throws Exception {
+        return Path.of(c.getProtectionDomain().getCodeSource().getLocation().toURI());
     }
 }

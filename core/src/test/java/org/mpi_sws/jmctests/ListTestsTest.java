@@ -51,17 +51,19 @@ class ListTestsTest {
 
     @Test
     void ifOnlyTheTestOfTheSuperclassIsDisabled_itStops() throws Exception {
-        assertStops(list(TEST + DISABLED + "void same() {}", TEST + "void same() {}"));
+        assertStops("@Disabled", list(TEST + DISABLED + "void same() {}", TEST + "void same() {}"));
     }
 
     @Test
     void ifOnlyTheTestOfTheSubclassIsDisabled_itStops() throws Exception {
-        assertStops(list(TEST + "void same() {}", TEST + DISABLED + "void same() {}"));
+        assertStops("@Disabled", list(TEST + "void same() {}", TEST + DISABLED + "void same() {}"));
     }
 
     @Test
     void atOverloadedTests_itStops() throws Exception {
-        assertStops(list("", TEST + "void same() {} " + TEST + "void same(int x) {}"));
+        Outcome outcome = list("", TEST + "void same() {} " + TEST + "void same(int x) {}");
+        assertStops("one name for two tests", outcome);
+        assertFalse(outcome.output.contains("@Disabled"), outcome.output);
     }
 
     private static void assertList(List<String> expected, Outcome outcome) {
@@ -69,9 +71,9 @@ class ListTestsTest {
         assertEquals(expected, outcome.list, outcome.output);
     }
 
-    private static void assertStops(Outcome outcome) {
+    private static void assertStops(String reason, Outcome outcome) {
         assertNotEquals(0, outcome.status, "list: " + outcome.list);
-        assertTrue(outcome.output.contains("one name for two tests"), outcome.output);
+        assertTrue(outcome.output.contains(reason), outcome.output);
         assertTrue(outcome.output.contains("b.SubTest"), outcome.output);
         assertFalse(outcome.output.contains("ClassNotFoundException"), outcome.output);
         assertEquals(List.of(), outcome.list);
