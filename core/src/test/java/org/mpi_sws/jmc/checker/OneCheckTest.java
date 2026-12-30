@@ -13,8 +13,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.api.util.concurrent.JmcExecutorService;
 import org.mpi_sws.jmc.api.util.concurrent.JmcThread;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
@@ -100,10 +98,23 @@ class OneCheckTest {
         assertTrue(ran[0]);
     }
 
+    @Test
+    void insideACheckOnMain() throws Exception {
+        insideACheck("main");
+    }
+
+    @Test
+    void insideACheckOnAThread() throws Exception {
+        insideACheck("thread");
+    }
+
+    @Test
+    void insideACheckInAPool() throws Exception {
+        insideACheck("pool");
+    }
+
     /** The program catches the refusal of a check that it starts itself: its own check fails all the same. */
-    @ParameterizedTest
-    @ValueSource(strings = {"main", "thread", "pool"})
-    void insideACheck(String caller) throws Exception {
+    private void insideACheck(String caller) throws Exception {
         AtomicReference<JmcCheckerException> inner = new AtomicReference<>();
         boolean[] ran = new boolean[1];
         Runnable starts =
