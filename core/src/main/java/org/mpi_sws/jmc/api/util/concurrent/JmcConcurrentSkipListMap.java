@@ -49,7 +49,8 @@ import java.util.stream.Stream;
  * {@code clear}, {@code putAll}, {@code containsValue}, {@code equals}, {@code forEach},
  * {@code replaceAll} and the calls of the views go through the entries one by one; {@code compute},
  * {@code merge} and their relatives run the function outside the critical section, and again if the
- * entry has changed.
+ * entry has changed. Threads can share an iterator or a spliterator, so the accesses to its fields
+ * are events too.
  *
  * <p>Three exceptions, which the report of a check that uses such a call names. {@code size} is
  * exact here; in the JDK it can miss modifications that other threads have not finished. Calls that
@@ -110,6 +111,17 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     private final transient Cell cell = new Cell();
 
+    /**
+     * The first content, if it is empty; else null. The JDK's map has no list then, whatever its
+     * constructor. It gets one with the first entry and keeps it when the map becomes empty again. A
+     * modification stores a new object here.
+     *
+     * <p>The JDK's first {@code put} makes the list before it links the entry. So another thread can
+     * make a stream after the first step and find the map empty, and the stream then finds the entry.
+     * Here both happen at once, and a stream of a map that is still empty finds nothing.
+     */
+    private final transient TreeMap<K, V> withoutList;
+
     /** Held by every call that may modify the map. */
     private final transient JmcReentrantLock lock;
 
@@ -150,13 +162,12 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     private JmcConcurrentSkipListMap(TreeMap<K, V> content, boolean owned) {
         super(content.comparator());
-        if (JmcRuntime.strategy() instanceof JmtStrategy) {
-            throw unsupported("use under jmt");
-        }
+        refuseUnderJmt();
         if (content.comparator() != null) {
             CheckLimits.note(ORDER_LIMIT);
         }
         content.keySet().forEach(JmcConcurrentSkipListMap::noteOrder);
+        withoutList = content.isEmpty() ? content : null;
         lock = new JmcReentrantLock();
         store(content);
     }
@@ -169,9 +180,20 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         return empty;
     }
 
+    /**
+     * Not only when the map is made: that can be before the check. Outside a check, the strategy is
+     * still that of the check before.
+     */
+    private static void refuseUnderJmt() {
+        if (JmcRuntime.strategy() instanceof JmtStrategy && !JmcRuntime.isOutside()) {
+            throw unsupported("use under jmt");
+        }
+    }
+
     /** Reads the content: one read event. */
     @SuppressWarnings("unchecked")
     private TreeMap<K, V> load() {
+        refuseUnderJmt();
         JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
         TreeMap<?, ?> actual = cell.content;
         return (TreeMap<K, V>) JmcRuntimeUtils.yieldRead(actual);
@@ -179,6 +201,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
 
     /** Replaces the content: one write event. */
     private void store(TreeMap<K, V> content) {
+        refuseUnderJmt();
         JmcRuntimeUtils.writeEventWithoutYield(cell, content, OWNER, FIELD, DESCRIPTOR);
         cell.content = content;
         JmcRuntime.yield();
@@ -592,7 +615,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     @Override
     public int hashCode() {
         int h = 0;
-        for (Steps s = new Steps(); s.hasNext(); ) {
+        for (Steps s = new Steps(false); s.hasNext(); ) {
             h += s.step().hashCode();
         }
         return h;
@@ -601,7 +624,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     @Override
     public String toString() {
         List<String> entries = new ArrayList<>();
-        for (Steps s = new Steps(); s.hasNext(); ) {
+        for (Steps s = new Steps(false); s.hasNext(); ) {
             Map.Entry<K, V> e = s.step();
             entries.add(
                     (e.getKey() == this ? "(this Map)" : e.getKey())
@@ -766,41 +789,68 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
     /**
      * Goes through the map as the JDK's iterators do: the next entry is looked up when the previous
      * one is handed out, with the value it has then.
+     *
+     * <p>As in the JDK, a step reads the next entry, writes the last one and then writes the next one.
+     * The JDK has the value of the next entry in a field of its own, which it writes just before the
+     * entry. An iterator of the values reads it before the entry, one of the entries after it, and one
+     * of the keys not at all. One field stands for both here. For what this leaves out see {@link
+     * JmcIteratorMaker}.
      */
     private final class Steps {
-        private Map.Entry<K, V> next = first();
-        private K last;
+        private final JmcIteratorField<Map.Entry<K, V>> next;
+        private final JmcIteratorField<K> last;
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
-        private Steps() {
+        /**
+         * Creates an iterator.
+         *
+         * @param shared whether the program gets it
+         */
+        private Steps(boolean shared) {
             CheckLimits.note(REMOVED_LIMIT);
+            next = new JmcIteratorField<>(first(), shared);
+            last = new JmcIteratorField<>(null, shared);
         }
 
         private boolean hasNext() {
-            return next != null;
+            maker.noteUse();
+            return next.get() != null;
         }
 
         private Map.Entry<K, V> step() {
-            if (next == null) {
+            maker.noteUse();
+            Map.Entry<K, V> e = next.get();
+            if (e == null) {
                 throw new NoSuchElementException();
             }
-            Map.Entry<K, V> e = next;
-            last = e.getKey();
-            next = after(last);
+            last.set(e.getKey());
+            next.set(after(e.getKey()));
             return e;
         }
 
         private void remove() {
-            if (last == null) {
+            maker.noteUse();
+            K key = last.get();
+            if (key == null) {
                 throw new IllegalStateException();
             }
-            JmcConcurrentSkipListMap.this.remove(last);
-            last = null;
+            JmcConcurrentSkipListMap.this.remove(key);
+            last.set(null);
         }
     }
 
-    /** Hands out one part of each entry. */
+    /** Hands out one part of each entry, to the program. */
     private <T> Iterator<T> iterator(Function<Map.Entry<K, V>, T> part) {
-        Steps steps = new Steps();
+        return iterator(part, true);
+    }
+
+    /**
+     * Hands out one part of each entry.
+     *
+     * @param shared whether the program gets the iterator
+     */
+    private <T> Iterator<T> iterator(Function<Map.Entry<K, V>, T> part, boolean shared) {
+        Steps steps = new Steps(shared);
         return new Iterator<>() {
             @Override
             public boolean hasNext() {
@@ -819,14 +869,23 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         };
     }
 
+    /** The position of a spliterator that has not moved: before the first entry, whatever its key. */
+    private static final Object START = new Object();
+
     /**
      * Goes through the map as the JDK's spliterators do: a step keeps the next key, but the value
-     * is read when the entry is handed out, and an entry that has been removed by then is left out.
+     * is read when the entry is handed out, and an entry that has been removed by then is left out. As
+     * in the JDK, each step reads the position and writes it, also at the end. A new spliterator stands
+     * before the first entry, so it finds smaller keys that are added later; that of a map that has never
+     * had an entry finds nothing.
      */
     private class Parts<T> implements Spliterator<T> {
         private final Function<Map.Entry<K, V>, T> part;
         private final int characteristics;
-        private K next = keyOrNull(load().firstEntry());
+        /** The next key, or {@link #START}, or null at the end. */
+        private final JmcIteratorField<Object> next =
+                new JmcIteratorField<>(load() == withoutList ? null : START, true);
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
         private Parts(Function<Map.Entry<K, V>, T> part, int characteristics) {
             CheckLimits.note(REMOVED_LIMIT);
@@ -835,16 +894,26 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         }
 
         /** The entry of the next key, or the one after it if that has been removed. */
+        @SuppressWarnings("unchecked")
         private Map.Entry<K, V> current() {
             CheckLimits.note(ENTRY_LIMIT);
-            return next == null ? null : snapshot(load().ceilingEntry(next));
+            maker.noteUse();
+            Object position = next.get();
+            if (position == null) {
+                return null;
+            }
+            TreeMap<K, V> content = load();
+            return snapshot(
+                    position == START
+                            ? content.firstEntry()
+                            : content.ceilingEntry((K) position));
         }
 
         @Override
         public boolean tryAdvance(Consumer<? super T> action) {
             Objects.requireNonNull(action);
             Map.Entry<K, V> e = current();
-            next = e == null ? null : keyOrNull(load().higherEntry(e.getKey()));
+            next.set(e == null ? null : keyOrNull(load().higherEntry(e.getKey())));
             if (e == null) {
                 return false;
             }
@@ -856,7 +925,7 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
         public void forEachRemaining(Consumer<? super T> action) {
             Objects.requireNonNull(action);
             Map.Entry<K, V> e = current();
-            next = null;
+            next.set(null);
             for (; e != null; e = after(e.getKey())) {
                 action.accept(part.apply(e));
             }
@@ -932,15 +1001,20 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             JmcConcurrentSkipListMap.this.clear();
         }
 
+        /** The elements, from an iterator that the program does not get. */
+        private List<V> elements() {
+            return list(JmcConcurrentSkipListMap.this.iterator(Map.Entry::getValue, false));
+        }
+
         @Override
         public Object[] toArray() {
-            return list(iterator()).toArray();
+            return elements().toArray();
         }
 
         @Override
         @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
+            return (T[]) JmcArrayMethods.toArray(elements(), a);
         }
 
         @Override
@@ -997,15 +1071,20 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             JmcConcurrentSkipListMap.this.clear();
         }
 
+        /** The elements, from an iterator that the program does not get. */
+        private List<Map.Entry<K, V>> elements() {
+            return list(JmcConcurrentSkipListMap.this.iterator(e -> e, false));
+        }
+
         @Override
         public Object[] toArray() {
-            return list(iterator()).toArray();
+            return elements().toArray();
         }
 
         @Override
         @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
+            return (T[]) JmcArrayMethods.toArray(elements(), a);
         }
 
         @Override
@@ -1063,15 +1142,20 @@ public class JmcConcurrentSkipListMap<K, V> extends ConcurrentSkipListMap<K, V> 
             JmcConcurrentSkipListMap.this.clear();
         }
 
+        /** The elements, from an iterator that the program does not get. */
+        private List<K> elements() {
+            return list(JmcConcurrentSkipListMap.this.iterator(Map.Entry::getKey, false));
+        }
+
         @Override
         public Object[] toArray() {
-            return list(iterator()).toArray();
+            return elements().toArray();
         }
 
         @Override
         @SuppressWarnings("unchecked")
         public <T> T[] toArray(T[] a) {
-            return (T[]) JmcArrayMethods.toArray(list(iterator()), a);
+            return (T[]) JmcArrayMethods.toArray(elements(), a);
         }
 
         @Override

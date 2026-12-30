@@ -416,6 +416,22 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The number of iterations that ended in a blocked terminal state. */
     private int blockedIterations;
 
+    /** Main has ended the check itself: the search was stopped there, and the log says so. */
+    private boolean endedByProgram;
+
+    /**
+     * What the report says when a limit of this strategy was reached: the time limit, which ends the search, or
+     * the length of a path, the number of states or the steps between two decisions, which cut one execution.
+     */
+    public static final String ENDED_BY_A_LIMIT =
+            "mp-state reached a limit of its own (its time limit, the length of a path, the number of states or the"
+                    + " steps of the processes between two decisions)";
+
+    /** What the report says when the search was stopped because the heap was nearly full. */
+    public static final String ENDED_BY_THE_HEAP =
+            "mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound"
+                    + " the search";
+
     /** The time of the start of iteration 0; the time limit counts from it. */
     private long startMillis;
 
@@ -735,6 +751,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
         // The search is over: no decision is left, or a budget or the time limit ended it. No iteration is
         // begun, and the checker ends the run normally.
         if (search.status() != Search.Status.RUNNING) {
+            if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
+                // The report is built when the check ends, before the teardown. A limit that a search meets
+                // in an iteration is noted when that iteration ends; the time limit, looked at above, is not.
+                JmcRuntime.noteEndedByALimit(heapFull ? ENDED_BY_THE_HEAP : ENDED_BY_A_LIMIT);
+            }
             throw HaltCheckerException.ok();
         }
         clearIteration();
@@ -801,6 +822,56 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * @throws HaltExecutionException the iteration's error, if the checker has not recorded one for this
      *     iteration
      */
+    /**
+     * Main has ended the check itself, in the middle of an execution or after it: no execution follows, so the
+     * states that were left are never visited. The search is stopped and ends {@code BOUNDED}, never {@code
+     * COMPLETE}, also when the execution under way was the last one it had to make; the log names the reason.
+     * A restart with clocks that was due is given up with it.
+     *
+     * <p>An error that the strategy has recorded in this execution and that main has not been given, such as
+     * the failure of a process while main waited for something else, is returned: the checker hears of no
+     * failure from a process by itself, and what the end of the iteration throws is only logged once main
+     * has ended the check. The search is then left as it is, and the end of the iteration closes it at
+     * that error.
+     *
+     * @return the error recorded in this execution, or {@code null} if there is none
+     */
+    @Override
+    public String endedByTheProgram() {
+        if (fault != null) {
+            return fault.getMessage();
+        }
+        if (replay == null && search.status() == Search.Status.RUNNING) {
+            endedByProgram = true;
+            restart = false;
+            search.stop();
+        }
+        return null;
+    }
+
+    /**
+     * Whether the bound on iterations ended the check while the search still had decisions to take. The search
+     * decides at the end of each iteration whether a decision is left, so the answer is no if the bound is exactly
+     * the number of iterations that the search needs. A replay explores nothing and says no.
+     *
+     * <p>The limits of this strategy (its time limit, the depth of a path, the number of states, the heap) do not
+     * come here: they end the search itself, and the check then ends when the next iteration would begin, with
+     * {@link #ENDED_BY_A_LIMIT} or {@link #ENDED_BY_THE_HEAP} as the reason in the report.
+     */
+    @Override
+    public boolean hasUnexplored() {
+        return replay == null && search.status() == Search.Status.RUNNING;
+    }
+
+    /**
+     * Whether the search was stopped because main ended the check itself, with {@code HaltCheckerException}.
+     *
+     * @return true if it was
+     */
+    public boolean stoppedByTheProgram() {
+        return endedByProgram;
+    }
+
     @Override
     public void resetIteration(int iteration) {
         // Before the runtime wakes the tasks still paused: their late events must be ignored.
@@ -867,6 +938,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     search.endIteration();
                 }
             }
+        }
+        if (search.status() == Search.Status.BOUNDED && !endedByProgram) {
+            // Noted here as well as where the next iteration would begin: if the bound on iterations falls on
+            // this iteration, the check ends without asking for another one.
+            JmcRuntime.noteEndedByALimit(heapFull ? ENDED_BY_THE_HEAP : ENDED_BY_A_LIMIT);
         }
         fault = null;
         if (f != null && !recorded) {
@@ -1836,6 +1912,8 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             case BOUNDED -> LOGGER.warn(heapFull
                     ? "mp-state: search NOT complete, the heap is nearly full (" + heap.found() + "); give the JVM"
                             + " more memory (-Xmx) or bound the search: {}"
+                    : endedByProgram
+                    ? "mp-state: search NOT complete, the program ended the check itself: {}"
                     : "mp-state: search NOT complete, a bound of the search or its time limit was reached: {}",
                     counts);
             case DRIFT -> LOGGER.warn("mp-state: search NOT complete, the program behaved differently when an"

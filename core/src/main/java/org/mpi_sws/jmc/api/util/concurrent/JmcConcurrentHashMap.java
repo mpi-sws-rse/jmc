@@ -50,6 +50,8 @@ import java.util.stream.Stream;
  * each step, looks ahead by one entry and sees changes made meanwhile; {@code clear}, {@code
  * putAll}, {@code containsValue}, {@code equals}, {@code forEach}, {@code replaceAll} and the calls
  * of the views go through the entries one by one. A stream does so too, and does not look ahead.
+ * Threads can share an iterator, an enumeration or a spliterator, so the accesses to its fields are
+ * events too.
  *
  * <p>Three differences, which the report of a check that uses such a call names. {@code size} and
  * {@code isEmpty} are exact here; in the JDK they can miss modifications that other threads have not
@@ -194,9 +196,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     }
 
     private JmcConcurrentHashMap(Map<? extends K, ? extends V> m, boolean valid) {
-        if (JmcRuntime.strategy() instanceof JmtStrategy) {
-            throw unsupported("use under jmt");
-        }
+        refuseUnderJmt();
         Place place = null;
         List<Node<K, V>> content = new ArrayList<>();
         for (Map.Entry<? extends K, ? extends V> e : m.entrySet()) {
@@ -215,9 +215,20 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         return true;
     }
 
+    /**
+     * Not only when the map is made: that can be before the check. Outside a check, the strategy is
+     * still that of the check before.
+     */
+    private static void refuseUnderJmt() {
+        if (JmcRuntime.strategy() instanceof JmtStrategy && !JmcRuntime.isOutside()) {
+            throw unsupported("use under jmt");
+        }
+    }
+
     /** Reads the content: one read event. */
     @SuppressWarnings("unchecked")
     private List<Node<K, V>> load() {
+        refuseUnderJmt();
         JmcRuntimeUtils.readEventWithoutYield(cell, OWNER, FIELD, DESCRIPTOR);
         List<?> actual = cell.content;
         return (List<Node<K, V>>) JmcRuntimeUtils.yieldRead(actual);
@@ -225,6 +236,7 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
     /** Replaces the content: one write event. */
     private void store(List<Node<K, V>> content) {
+        refuseUnderJmt();
         JmcRuntimeUtils.writeEventWithoutYield(cell, content, OWNER, FIELD, DESCRIPTOR);
         cell.content = content;
         JmcRuntime.yield();
@@ -705,16 +717,25 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         return new Entries();
     }
 
+    /** The place of an iterator or a spliterator that has found the end; it does not go on from there. */
+    private static final int END = Integer.MAX_VALUE;
+
     /**
      * Goes through the map as the JDK's spliterators do: nothing is looked up when it is created, and
      * the next entry only when it is asked for, so after the action for the previous one.
+     *
+     * <p>The JDK's has a next entry and an index of the table. A step reads the next entry and writes
+     * it, also at the end, and it reads and writes the index only if the bin of that entry has no more
+     * entries. Here the place in the content takes the part of both: a step reads it, and writes it
+     * unless the end was found before. For what this leaves out see {@link JmcIteratorMaker}.
      */
     private static final class Walk<K, V, T> implements Spliterator<T> {
         private final JmcConcurrentHashMap<K, V> map;
         private final BiFunction<K, V, T> part;
         private final int characteristics;
-        private int next;
-        private boolean ended;
+        /** Where to look for the next entry, or {@link #END}. */
+        private final JmcIteratorIndex place = new JmcIteratorIndex(0, true);
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
         private Walk(JmcConcurrentHashMap<K, V> map, BiFunction<K, V, T> part, int distinct) {
             CheckLimits.note(ORDER_LIMIT);
@@ -726,16 +747,18 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         @Override
         public boolean tryAdvance(Consumer<? super T> action) {
             Objects.requireNonNull(action);
-            if (ended) {
+            maker.noteUse();
+            int from = place.get();
+            if (from == END) {
                 return false;
             }
             List<Node<K, V>> content = map.load();
-            int now = live(content, next);
+            int now = live(content, from);
             if (now == content.size()) {
-                ended = true;
+                place.set(END);
                 return false;
             }
-            next = now + 1;
+            place.set(now + 1);
             action.accept(part.apply(content.get(now).key(), content.get(now).value()));
             return true;
         }
@@ -763,57 +786,101 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
     }
 
     /**
+     * An entry that an iterator has found.
+     *
+     * @param place its place in the content, which stays the same
+     */
+    private record Found<K, V>(Node<K, V> node, int place) {}
+
+    /**
      * Goes through the map as the JDK's iterators do: the next entry is looked up when the previous
      * one is handed out, which has the value of that moment, or its last one if it was removed.
+     *
+     * <p>The fields are those of the JDK's iterator, and {@code next} accesses them in its order: it
+     * reads the next entry, writes the last one, reads and writes the index, and writes the next entry.
+     * So a thread that shares the iterator can get an entry again, or miss one. The JDK reads the next
+     * entry once more, and goes on in its bin; only if that has no more entries, it uses the index. Here
+     * each entry has its own place. For what this leaves out see {@link JmcIteratorMaker}.
      */
     private static final class Steps<K, V, T> implements Iterator<T>, Enumeration<T> {
         private final JmcConcurrentHashMap<K, V> map;
         private final BiFunction<K, V, T> part;
-        private int index;
-        private Node<K, V> next;
-        private K last;
+        /** Where to look for the entry after the next one, or {@link #END}. */
+        private final JmcIteratorIndex index;
+        private final JmcIteratorField<Found<K, V>> next;
+        private final JmcIteratorField<K> last;
+        private final JmcIteratorMaker maker = new JmcIteratorMaker();
 
+        /** Creates an iterator for the program. */
         private Steps(JmcConcurrentHashMap<K, V> map, BiFunction<K, V, T> part) {
+            this(map, part, true);
+        }
+
+        /**
+         * Creates an iterator.
+         *
+         * @param shared whether the program gets it
+         */
+        private Steps(JmcConcurrentHashMap<K, V> map, BiFunction<K, V, T> part, boolean shared) {
             CheckLimits.note(ORDER_LIMIT);
             this.map = map;
             this.part = part;
+            this.index = new JmcIteratorIndex(0, shared);
+            this.next = new JmcIteratorField<>(null, shared);
+            this.last = new JmcIteratorField<>(null, shared);
             advance(map.load(), 0);
         }
 
         private void advance(List<Node<K, V>> content, int from) {
-            index = live(content, from);
-            next = index == content.size() ? null : content.get(index);
+            if (from == END) {
+                next.set(null);
+                return;
+            }
+            int place = live(content, from);
+            if (place == content.size()) {
+                index.set(END);
+                next.set(null);
+            } else {
+                index.set(place + 1);
+                next.set(new Found<>(content.get(place), place));
+            }
         }
 
         @Override
         public boolean hasNext() {
-            return next != null;
+            maker.noteUse();
+            return next.get() != null;
         }
 
         @Override
         public T next() {
-            if (next == null) {
+            maker.noteUse();
+            Found<K, V> found = next.get();
+            if (found == null) {
                 throw new NoSuchElementException();
             }
+            K key = found.node().key();
+            last.set(key);
+            // Read before the map, whose content then has all places that the iterator has seen.
+            int from = index.get();
             List<Node<K, V>> content = map.load();
-            Node<K, V> now = content.get(index);
-            while (now.id() != next.id()) {
+            Node<K, V> now = content.get(found.place());
+            while (now.id() != found.node().id()) {
                 now = now.earlier(); // removed, and its key added again
             }
-            K key = next.key();
             V value = now.last();
-            last = key;
-            advance(content, index + 1);
+            advance(content, from);
             return part.apply(key, value);
         }
 
         @Override
         public void remove() {
-            if (last == null) {
+            maker.noteUse();
+            K key = last.get();
+            if (key == null) {
                 throw new IllegalStateException();
             }
-            K key = last;
-            last = null;
+            last.set(null);
             map.delete(key);
         }
 
@@ -941,6 +1008,11 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
             return new Steps<>(map, (k, v) -> k);
         }
 
+        /** An iterator that the program does not get. */
+        private Iterator<K> privately() {
+            return new Steps<>(map, (k, v) -> k, false);
+        }
+
         @Override
         public int size() {
             return map.size();
@@ -1009,12 +1081,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public Object[] toArray() {
-            return list(iterator()).toArray();
+            return list(privately()).toArray();
         }
 
         @Override
         public <T> T[] toArray(T[] a) {
-            return fill(a, map.mappingCount(), iterator());
+            return fill(a, map.mappingCount(), privately());
         }
 
         @Override
@@ -1037,6 +1109,11 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         @Override
         public Iterator<V> iterator() {
             return new Steps<>(JmcConcurrentHashMap.this, (k, v) -> v);
+        }
+
+        /** An iterator that the program does not get. */
+        private Iterator<V> privately() {
+            return new Steps<>(JmcConcurrentHashMap.this, (k, v) -> v, false);
         }
 
         @Override
@@ -1073,12 +1150,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public Object[] toArray() {
-            return list(iterator()).toArray();
+            return list(privately()).toArray();
         }
 
         @Override
         public <T> T[] toArray(T[] a) {
-            return fill(a, mappingCount(), iterator());
+            return fill(a, mappingCount(), privately());
         }
 
         @Override
@@ -1111,6 +1188,11 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
         @Override
         public Iterator<Map.Entry<K, V>> iterator() {
             return new Steps<>(JmcConcurrentHashMap.this, Entry::new);
+        }
+
+        /** An iterator that the program does not get. */
+        private Iterator<Map.Entry<K, V>> privately() {
+            return new Steps<>(JmcConcurrentHashMap.this, Entry::new, false);
         }
 
         @Override
@@ -1180,12 +1262,12 @@ public class JmcConcurrentHashMap<K, V> extends AbstractMap<K, V>
 
         @Override
         public Object[] toArray() {
-            return list(iterator()).toArray();
+            return list(privately()).toArray();
         }
 
         @Override
         public <T> T[] toArray(T[] a) {
-            return fill(a, mappingCount(), iterator());
+            return fill(a, mappingCount(), privately());
         }
 
         @Override

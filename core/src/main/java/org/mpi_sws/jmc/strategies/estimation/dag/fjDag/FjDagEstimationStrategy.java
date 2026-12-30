@@ -107,6 +107,7 @@ public class FjDagEstimationStrategy extends RandomSchedulingStrategy implements
      */
     @Override
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        EstimationStrategy.refuseLocks(event);
         super.updateEvent(event);
         List<Event> events = compileRuntimeEvent(event);
         est.updateEvent(events, getActiveTasks());

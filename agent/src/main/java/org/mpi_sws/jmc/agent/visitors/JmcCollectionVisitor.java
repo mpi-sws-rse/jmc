@@ -27,7 +27,11 @@ public class JmcCollectionVisitor extends ClassVisitor {
                     "java/util/concurrent/ConcurrentSkipListMap",
                     "org/mpi_sws/jmc/api/util/concurrent/JmcConcurrentSkipListMap",
                     "java/util/concurrent/locks/ReentrantReadWriteLock",
-                    "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantReadWriteLock");
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantReadWriteLock",
+                    "java/util/Vector",
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcVector",
+                    "java/util/Stack",
+                    "org/mpi_sws/jmc/api/util/concurrent/JmcStack");
 
     private boolean enabled = true;
 

@@ -57,7 +57,7 @@ class CaughtRefusalLauncherTest {
          * A program.
          *
          * @param args {@code main} or {@code client}, who sends (or, with {@code random-} before it, asks for a
-         *     random number instead), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}: none, and the sender ends the check; {@code alone}: the
+         *     random number instead), or {@code guard}: main receives with a guard that throws; and {@code clean}: no refused send; {@code clean-ok}, {@code clean-timeout}: none, and the sender ends the check; {@code alone}: the
          *     sender does not catch the refusal; {@code return}, {@code ok}, {@code timeout}: it catches it and then
          *     ends so
          */
@@ -111,6 +111,9 @@ class CaughtRefusalLauncherTest {
             }
             if (end.equals("clean-ok")) {
                 throw HaltCheckerException.ok();
+            }
+            if (end.equals("clean-timeout")) {
+                throw HaltCheckerException.timeout();
             }
             try {
                 if (random) {
@@ -177,7 +180,7 @@ class CaughtRefusalLauncherTest {
         StringBuilder s = new StringBuilder("exit " + p.exitValue());
         System.out.println("$ MpLauncher " + String.join(" ", args));
         for (String l : Files.readAllLines(out)) {
-            if (l.matches("(graphs|lookups|verdict|FAILED|stop_reason): .*")) {
+            if (l.matches("(graphs|lookups|verdict|incomplete|FAILED|stop_reason): .*")) {
                 System.out.println("  " + l);
                 if (!l.startsWith("stop_reason")) {
                     s.append("; ").append(l.replaceAll(" +", " "));
@@ -222,9 +225,14 @@ class CaughtRefusalLauncherTest {
         for (String end : List.of("client,alone", "client,return", "client,ok", "client,timeout", "main,alone",
                 "main,return", "main,ok", "main,timeout")) {
             String why = end.startsWith("client") ? MBOX : "main performs a send";
-            assertEquals("exit 2" + NOTHING + "; FAILED", failed(launch("count", end), MBOX), end);
-            assertEquals("exit 2" + NOTHING + "; FAILED; header aborted, summaries 0", failed(export(end), why), end);
-            assertEquals("exit 2" + NOTHING + NO_LOOKUP + "; verdict: partial; FAILED", failed(online(end), why), end);
+            // Main, which gets what the client has thrown, ends the check itself with these two.
+            String nothing =
+                    end.endsWith("ok") || end.endsWith("timeout")
+                            ? NOTHING.replace("stack exhausted", "stack not exhausted")
+                            : NOTHING;
+            assertEquals("exit 2" + nothing + "; FAILED", failed(launch("count", end), MBOX), end);
+            assertEquals("exit 2" + nothing + "; FAILED; header aborted, summaries 0", failed(export(end), why), end);
+            assertEquals("exit 2" + nothing + NO_LOOKUP + "; verdict: partial; FAILED", failed(online(end), why), end);
         }
     }
 
@@ -233,16 +241,23 @@ class CaughtRefusalLauncherTest {
     void randomNumberIsRefused() throws Exception {
         for (String end : List.of("random-client,alone", "random-client,return", "random-client,ok",
                 "random-main,alone", "random-main,return", "random-main,ok")) {
-            assertEquals("exit 2" + NOTHING + "; FAILED",
+            // As above: main ends the check itself with this one.
+            String nothing = end.endsWith("ok") ? NOTHING.replace("stack exhausted", "stack not exhausted") : NOTHING;
+            assertEquals("exit 2" + nothing + "; FAILED",
                     failed(launch("count", end), "RANDOM_VALUE is not supported by the strategy must"), end);
         }
     }
 
-    /** Without a refusal, a main that ends the check itself is no failure. */
+    /** Without a refusal, a main that ends the check itself is no failure; the run is not complete either. */
     @Test
-    void endOfMainWithoutARefusalIsNoFailure() throws Exception {
-        String s = launch("count", "main,clean-ok");
-        assertTrue(s.startsWith("exit 0; graphs: ") && !s.contains("FAILED"), s);
+    void endOfMainWithoutARefusalIsIncomplete() throws Exception {
+        String result = "exit 3; incomplete: the program ended the check with HaltCheckerException"
+                + "; graphs: 0 distinct complete, 0 distinct blocked; stack not exhausted";
+        for (String end : List.of("main,clean-ok", "main,clean-timeout")) {
+            assertEquals(result, launch("count", end), end);
+            assertEquals(result + "; header bounded, summaries 0", export(end), end);
+            assertEquals(result + NO_LOOKUP + "; verdict: partial", online(end), end);
+        }
     }
 
     /** A fault that the strategy finds while main waits: main gets it as the answer. */

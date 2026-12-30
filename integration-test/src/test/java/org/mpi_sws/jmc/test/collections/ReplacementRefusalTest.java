@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -18,6 +21,8 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Stack;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -431,6 +436,65 @@ public class ReplacementRefusalTest {
                 });
     }
 
+    /** Uses fields of the JDK's class, where the replacement does not keep its elements. */
+    private static class OwnVector extends Vector<Integer> {
+        int count() {
+            return elementCount;
+        }
+
+        void cut() {
+            elementCount = 0;
+        }
+    }
+
+    /** Has a field of its own with the name of one of the JDK's class. */
+    private static class HidingStack extends Stack<Integer> {
+        private int elementCount;
+
+        int count() {
+            return ++elementCount;
+        }
+    }
+
+    @Test
+    public void vector() throws Exception {
+        String vector = "java.util.Vector.";
+        for (String strategy : List.of("trust", "random")) {
+            refused(strategy, vector + "subList", () -> new Vector<>(List.of(1)).subList(0, 1));
+            refused(strategy, vector + "subList", () -> new Stack<>().subList(0, 0));
+            refused(strategy, vector + "parallelStream()", () -> new Vector<>().parallelStream());
+            refused(
+                    strategy,
+                    vector + "stream().parallel(), or trySplit of a spliterator",
+                    () -> new Vector<>(List.of(1, 2)).spliterator().trySplit());
+            refused(strategy, PARALLEL, () -> new Vector<>().stream().parallel().count());
+            refused(strategy, vector + "elementCount", () -> new OwnVector().count());
+            refused(strategy, vector + "elementCount", () -> new OwnVector().cut());
+            new JmcModelChecker(
+                            new JmcCheckerConfiguration.Builder()
+                                    .numIterations(20)
+                                    .strategyType(strategy)
+                                    .seed(1L)
+                                    .reportPath("build/test-results/refusal")
+                                    .build())
+                    .check(
+                            new JmcFunctionalTestTarget(
+                                    "hiding", () -> assertEquals(1, new HidingStack().count())));
+        }
+        refused(
+                "trust",
+                vector + "writeObject",
+                () -> {
+                    try {
+                        new ObjectOutputStream(new ByteArrayOutputStream())
+                                .writeObject(new Vector<>());
+                    } catch (IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                });
+        assertThrows(UnsupportedOperationException.class, () -> new OwnVector().count());
+    }
+
     private static class OwnList extends CopyOnWriteArrayList<Integer> {}
 
     /** The monitor of the wrapper is not JMC's, so a switch in a call of the collection would hang. */
@@ -443,6 +507,10 @@ public class ReplacementRefusalTest {
                     strategy,
                     collections + "List(List)" + of,
                     () -> Collections.synchronizedList(new CopyOnWriteArrayList<>()));
+            refused(
+                    strategy,
+                    collections + "List(List)" + of,
+                    () -> Collections.synchronizedList(new Vector<>()));
             refused(
                     strategy,
                     collections + "Collection(Collection)" + of,
@@ -490,5 +558,68 @@ public class ReplacementRefusalTest {
                                         assertEquals(List.of(1), new ArrayList<>(list));
                                     }));
         }
+    }
+
+    /**
+     * The refused call ends a thread that holds a lock, and another thread waits for that lock without end.
+     * The check still ends, and names the call.
+     */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust", "must", "mp-random"})
+    public void refusedWithTheLockHeld(String strategy) {
+        refusedWithTheLockHeld(strategy, ReplacementRefusalTest::keepsTheLock);
+    }
+
+    private static void refusedWithTheLockHeld(String strategy, JmcFunctionalTestTarget.Target program) {
+        JmcCheckerException e =
+                assertThrows(
+                        JmcCheckerException.class,
+                        () ->
+                                new JmcModelChecker(
+                                                new JmcCheckerConfiguration.Builder()
+                                                        .numIterations(20)
+                                                        .strategyType(strategy)
+                                                        .seed(1L)
+                                                        .reportPath("build/test-results/refusal-held")
+                                                        .build())
+                                        .check(
+                                                new JmcFunctionalTestTarget(
+                                                        "refusal-held", program)));
+        assertEquals("not supported: java.util.concurrent.locks.Condition.awaitNanos(long)", e.getMessage());
+    }
+
+    /** The same with a thread that the program has made and never starts. */
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust", "must", "mp-random"})
+    public void refusedWithTheLockHeldAndAThreadNeverStarted(String strategy) {
+        refusedWithTheLockHeld(
+                strategy,
+                () -> {
+                    new Thread(() -> {});
+                    keepsTheLock();
+                });
+    }
+
+    private static void keepsTheLock() {
+        ReentrantLock lock = new ReentrantLock();
+        Condition condition = lock.newCondition();
+        inThread(
+                () -> {
+                    lock.lock();
+                    try {
+                        condition.awaitNanos(1);
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    lock.unlock(); // not in a finally block, so the refusal leaves the lock taken
+                });
+        // The first thread has ended with the lock, so this one waits in every execution.
+        inThread(
+                () -> {
+                    lock.lock();
+                    lock.unlock();
+                });
     }
 }

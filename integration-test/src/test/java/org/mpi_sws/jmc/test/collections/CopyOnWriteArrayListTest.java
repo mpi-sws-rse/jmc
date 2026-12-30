@@ -19,8 +19,12 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.ConcurrentModificationException;
+import java.util.Iterator;
 import java.util.List;
+import java.util.ListIterator;
+import java.util.NoSuchElementException;
 import java.util.Random;
+import java.util.Spliterator;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -151,6 +155,125 @@ public class CopyOnWriteArrayListTest {
                     }
                 },
                 () -> list.remove(Integer.valueOf(2)));
+    }
+
+    /**
+     * Two threads that each take the next element of one iterator, if there is one.
+     *
+     * @return for each thread "taken", "end" or the name of the exception
+     */
+    private static List<String> takeTwice(Iterator<?> elements) throws InterruptedException {
+        String[] results = new String[2];
+        Runnable[] bodies = new Runnable[2];
+        for (int t = 0; t < 2; t++) {
+            int me = t;
+            bodies[t] =
+                    () -> {
+                        try {
+                            String result = "end";
+                            if (elements.hasNext()) {
+                                elements.next();
+                                result = "taken";
+                            }
+                            results[me] = result;
+                        } catch (NoSuchElementException | ArrayIndexOutOfBoundsException e) {
+                            results[me] = e.getClass().getSimpleName();
+                        }
+                    };
+        }
+        run(bodies);
+        return List.of(results[0], results[1]);
+    }
+
+    /** Whether one of two threads that share an iterator of one element has got the exception. */
+    private static boolean fails(String exception) throws InterruptedException {
+        return takeTwice(new CopyOnWriteArrayList<>(List.of(1)).iterator()).contains(exception);
+    }
+
+    /**
+     * hasNext reads the position, and next reads it twice and writes it. If all reads of both threads
+     * see the first position, the writes have 2 orders. Else one thread sees it in all its reads, and the
+     * other one sees what that has written from its first, second or third read on: 2 * 3. So 2 + 6.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(8)
+    public void sharedIterator() throws InterruptedException {
+        takeTwice(new CopyOnWriteArrayList<>(List.of(1)).iterator());
+    }
+
+    /** The other thread takes the element between hasNext and next. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedIteratorCanFail() throws InterruptedException {
+        Check.that(!fails("NoSuchElementException"));
+    }
+
+    /** The other thread takes the element between the two reads of next. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedIteratorCanLeaveTheArray() throws InterruptedException {
+        Check.that(!fails("ArrayIndexOutOfBoundsException"));
+    }
+
+    /**
+     * tryAdvance reads the position three times and writes it; the second read tells whether there is an
+     * element. As for the iterator: 2 orders of the writes if all reads see the first position, and else
+     * 2 * 3.
+     */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(8)
+    public void sharedSpliterator() throws InterruptedException {
+        Spliterator<Integer> elements = new CopyOnWriteArrayList<>(List.of(1)).spliterator();
+        Runnable advance =
+                () -> {
+                    try {
+                        elements.tryAdvance(e -> {});
+                    } catch (ArrayIndexOutOfBoundsException e) {
+                        // as in the JDK, if the other thread advances between the last two reads
+                    }
+                };
+        run(advance, advance);
+    }
+
+    /** Of two elements each thread gets one, or both get the first one. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectAssertionFailure
+    public void sharedSpliteratorCanGiveAnElementTwice() throws InterruptedException {
+        Spliterator<Integer> elements = new CopyOnWriteArrayList<>(List.of(1, 2)).spliterator();
+        int[] taken = new int[2];
+        run(
+                () -> elements.tryAdvance(e -> taken[0] = e),
+                () -> elements.tryAdvance(e -> taken[1] = e));
+        Check.that(taken[0] != taken[1]);
+    }
+
+    /** Each call sees the position before or after previous has written it: 2 for each of the 4 calls. */
+    @JmcCheck
+    @JmcCheckConfiguration(numIterations = 1000)
+    @JmcTrustStrategy
+    @JmcExpectExecutions(16)
+    public void positionOfASharedIterator() throws InterruptedException {
+        List<Consumer<ListIterator<Integer>>> calls =
+                List.of(
+                        i -> i.hasNext(),
+                        i -> i.hasPrevious(),
+                        i -> i.nextIndex(),
+                        i -> i.previousIndex());
+        for (Consumer<ListIterator<Integer>> call : calls) {
+            ListIterator<Integer> elements =
+                    new CopyOnWriteArrayList<>(List.of(1, 2)).listIterator(1);
+            run(() -> call.accept(elements), () -> elements.previous());
+        }
     }
 
     /**
@@ -474,6 +597,26 @@ public class CopyOnWriteArrayListTest {
             case 36 -> {
                 l.iterator().remove();
                 yield 0;
+            }
+            case 37 -> {
+                ListIterator<Integer> it = l.listIterator(i);
+                List<Object> seen = new ArrayList<>();
+                while (it.hasPrevious()) {
+                    seen.add(it.previousIndex() + " " + it.previous());
+                }
+                seen.add(it.next());
+                it.forEachRemaining(seen::add);
+                seen.add(it.hasNext());
+                yield seen;
+            }
+            case 38 -> {
+                Spliterator<Integer> it = l.spliterator();
+                List<Object> seen = new ArrayList<>();
+                seen.add(it.tryAdvance(seen::add));
+                seen.add(it.estimateSize());
+                it.forEachRemaining(seen::add);
+                seen.add(it.tryAdvance(seen::add));
+                yield seen;
             }
             default -> {
                 if (l.size() > 12) {
