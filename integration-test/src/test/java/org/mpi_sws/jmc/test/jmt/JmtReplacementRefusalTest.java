@@ -6,7 +6,9 @@ import static org.mpi_sws.jmc.test.collections.ReplacementRefusalTest.refused;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
+import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -27,6 +29,15 @@ public class JmtReplacementRefusalTest {
         String name = "java.util.concurrent.ConcurrentHashMap: use under jmt";
         refused("jmt", name, () -> new ConcurrentHashMap<Integer, Integer>());
         refused("jmt", name, () -> ConcurrentHashMap.newKeySet());
+    }
+
+    /** A stream reads the elements without the monitor. */
+    @Test
+    public void streamOfAVector() {
+        refused(
+                "jmt",
+                "java.util.Vector.spliterator under jmt",
+                () -> new Vector<>(List.of(1)).stream().forEach(x -> {}));
     }
 
     /** The strategy of the check before does not refuse a map that is made after it; its use does. */

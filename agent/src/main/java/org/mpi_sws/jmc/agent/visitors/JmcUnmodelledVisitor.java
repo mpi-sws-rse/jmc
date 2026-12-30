@@ -48,6 +48,8 @@ import java.util.stream.Collectors;
  *       class of the program that the agent leaves as it is, because of an annotation or a finalizer;
  *   <li>the methods that a class of the program inherits from a class of {@code java.util.concurrent}
  *       that JMC does not replace;
+ *   <li>an access of a class that extends {@code Vector} or {@code Stack} to the protected fields that
+ *       it inherits, such as {@code elementCount};
  *   <li>{@code Collections.synchronizedList} and its likes for a collection that JMC replaces, also
  *       if only one thread uses the result. Such a call, for any collection, also goes through an
  *       added method, and a serializable reference to it cannot be read back.
@@ -200,7 +202,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         null,
                         null);
         mv.visitCode();
-        if (dependsOnObject(call.opcode, call.owner, call.name)) {
+        if (dependsOnObject(call.opcode, call.owner, call.name, call.descriptor)) {
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             if (call.opcode == Opcodes.INVOKESTATIC) {
                 mv.visitLdcInsn(display(call.owner, call.name, call.descriptor));
@@ -422,9 +424,13 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
     }
 
     /** Whether the object of a call, or its argument, decides if the call is refused. */
-    private static boolean dependsOnObject(int opcode, String owner, String name) {
+    private static boolean dependsOnObject(
+            int opcode, String owner, String name, String descriptor) {
         return opcode == Opcodes.INVOKEINTERFACE && ModelledClasses.dependsOnObject(owner)
-                || opcode == Opcodes.INVOKEVIRTUAL && ModelledClasses.canBeOfTheJdk(owner)
+                || opcode == Opcodes.INVOKEVIRTUAL
+                        && ModelledClasses.canBeOfTheJdk(owner)
+                        // always refused: they work on the monitor of the JVM
+                        && !isMonitorMethod(name, descriptor)
                 || opcode == Opcodes.INVOKESTATIC
                         && owner.equals("java/util/Collections")
                         && name.startsWith("synchronized");
@@ -461,7 +467,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
                         false);
                 return;
             }
-            if (dependsOnObject(opcode, owner, name) || goesThroughMethod(owner, name)) {
+            if (dependsOnObject(opcode, owner, name, descriptor) || goesThroughMethod(owner, name)) {
                 Call call = new Call(opcode, owner, name, descriptor, itf, "L" + owner + ";");
                 super.visitMethodInsn(
                         Opcodes.INVOKESTATIC,
@@ -507,6 +513,28 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             super.visitMethodInsn(opcode, owner, name, descriptor, itf);
         }
 
+        /**
+         * A replaced vector does not use its protected fields, so an access fails outside a check too. The
+         * JDK's own, which a library extends, uses them, but no event shows it.
+         */
+        @Override
+        public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+            String vector =
+                    opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD
+                            ? hierarchy.vectorOfField(owner, name)
+                            : null;
+            if (vector != null) {
+                super.visitLdcInsn("java.util.Vector." + name);
+                super.visitMethodInsn(
+                        Opcodes.INVOKESTATIC,
+                        REFUSAL,
+                        vector.startsWith("java/") ? "refuse" : "refuseAlways",
+                        "(Ljava/lang/String;)V",
+                        false);
+            }
+            super.visitFieldInsn(opcode, owner, name, descriptor);
+        }
+
         @Override
         public void visitInvokeDynamicInsn(
                 String name, String descriptor, Handle bootstrap, Object... arguments) {
@@ -536,7 +564,7 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             boolean interrupt = isInterrupt(opcode, owner, handle.getName(), handle.getDesc());
             if (opcode == Opcodes.NOP
                     || !interrupt
-                            && !dependsOnObject(opcode, owner, handle.getName())
+                            && !dependsOnObject(opcode, owner, handle.getName(), handle.getDesc())
                             && !goesThroughMethod(owner, handle.getName())
                             && (opcode == Opcodes.INVOKEINTERFACE
                                     ? ModelledClasses.isModelled(
@@ -553,7 +581,8 @@ public class JmcUnmodelledVisitor extends ClassVisitor {
             if (serializable
                     && (interrupt
                             || opcode != Opcodes.INVOKEINTERFACE
-                                    && !dependsOnObject(opcode, owner, handle.getName()))) {
+                                    && !dependsOnObject(
+                                            opcode, owner, handle.getName(), handle.getDesc()))) {
                 if (goesThroughMethod(owner, handle.getName())
                         || isRefused(
                                 opcode,

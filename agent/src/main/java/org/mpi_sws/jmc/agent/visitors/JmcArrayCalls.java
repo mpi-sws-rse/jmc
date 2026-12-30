@@ -137,6 +137,9 @@ final class JmcArrayCalls {
                 && (descriptor.equals("([C)V") || descriptor.equals("([B)V"))) {
             return false;
         }
+        if (replaced && isCopyOfVector(hierarchy, owner, name, descriptor)) {
+            return false;
+        }
         if (owner.equals("kotlin/enums/EnumEntriesKt")) {
             // gets the array of the constants of an enum, which nothing changes
             return false;
@@ -156,6 +159,20 @@ final class JmcArrayCalls {
                         ? owner.startsWith("java/")
                         // A method that no class file shows, such as those of a VarHandle, is unknown too.
                         : !hierarchy.isRewritten(owner, name, descriptor));
+    }
+
+    /**
+     * Whether a call in an instrumented class is {@code copyInto} of a replaced vector, which reports the
+     * writes, also if a class of the program inherits it. The JDK's own vector is refused there.
+     */
+    static boolean isCopyOfVector(
+            ClassHierarchy hierarchy, String owner, String name, String descriptor) {
+        if (!name.equals("copyInto") || !descriptor.equals("([Ljava/lang/Object;)V")) {
+            return false;
+        }
+        String declaring =
+                hierarchy == null ? null : hierarchy.declaring(owner, name, descriptor);
+        return ModelledClasses.isVector(declaring == null ? owner : declaring);
     }
 
     /**

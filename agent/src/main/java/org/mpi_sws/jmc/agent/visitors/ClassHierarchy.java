@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.agent.visitors;
 
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.FieldVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -254,6 +255,55 @@ final class ClassHierarchy {
             declaring = declaring(type, name, descriptor);
         }
         return declaring != null && isJmcOrJdk(declaring);
+    }
+
+    /**
+     * Finds the vector whose protected field an instruction names, if a class inherits the field and
+     * does not hide it.
+     *
+     * @param type the internal name of the class that the instruction names
+     * @param name the name of the field
+     * @return the internal name of {@code java.util.Vector} or {@code java.util.Stack}, or of the
+     *     replacement, whichever the class extends; null if the field is another one
+     */
+    String vectorOfField(String type, String name) {
+        switch (name) {
+            case "elementData", "elementCount", "capacityIncrement", "modCount" -> {}
+            default -> {
+                return null;
+            }
+        }
+        Set<String> seen = new HashSet<>();
+        String t = type;
+        while (t != null && !isJmcOrJdk(t) && seen.add(t)) {
+            if (declaresField(t, name)) {
+                return null;
+            }
+            t = header(t).superName;
+        }
+        return t != null && ModelledClasses.isVector(t) ? t : null;
+    }
+
+    private boolean declaresField(String type, String name) {
+        ClassReader reader = type.equals(transformed.getClassName()) ? transformed : reader(type);
+        boolean[] found = new boolean[1];
+        if (reader != null) {
+            reader.accept(
+                    new ClassVisitor(Opcodes.ASM9) {
+                        @Override
+                        public FieldVisitor visitField(
+                                int access,
+                                String field,
+                                String descriptor,
+                                String signature,
+                                Object value) {
+                            found[0] |= field.equals(name);
+                            return null;
+                        }
+                    },
+                    ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        }
+        return found[0];
     }
 
     private static boolean isJmcOrJdk(String type) {
