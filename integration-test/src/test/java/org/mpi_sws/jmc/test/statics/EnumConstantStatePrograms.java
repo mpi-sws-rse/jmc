@@ -754,6 +754,230 @@ final class EnumConstantStatePrograms {
         return WithStaticMap.ONE.next();
     }
 
+    /** Finds its constants by a map that its static initialiser fills and no other code changes. */
+    enum WithIndex {
+        A("a"),
+        B("b");
+
+        private static final Map<String, WithIndex> BY_TEXT = new HashMap<>();
+
+        static {
+            for (WithIndex constant : values()) {
+                BY_TEXT.put(constant.text, constant);
+            }
+        }
+
+        private final String text;
+
+        WithIndex(String text) {
+            this.text = text;
+        }
+
+        static WithIndex of(String text) {
+            return BY_TEXT.get(text);
+        }
+    }
+
+    /** Java gives "B". */
+    static String findsByText() {
+        return WithIndex.of("b").name();
+    }
+
+    /** Its static initialiser fills a map through a method. */
+    enum FilledByMethod {
+        ONE;
+
+        private static final Map<String, FilledByMethod> BY_NAME = new HashMap<>();
+
+        static {
+            ONE.register();
+        }
+
+        private void register() {
+            BY_NAME.put(name(), this);
+        }
+
+        static int size() {
+            return BY_NAME.size();
+        }
+    }
+
+    /** Uses the constant without the map. Java gives "ONE". */
+    static String usesNameOfRegistered() {
+        return FilledByMethod.ONE.name();
+    }
+
+    /** Java gives 1. */
+    static int readsSizeOfFilledMap() {
+        return FilledByMethod.size();
+    }
+
+    /** Keeps its constants in an array and in a list that cannot be changed. */
+    enum WithAll {
+        A,
+        B;
+
+        static final WithAll[] ALL = values();
+        static final List<WithAll> LIST = List.of(values());
+    }
+
+    /** Java gives 2. */
+    static int readsArrayOfConstants() {
+        return WithAll.ALL.length;
+    }
+
+    /** Java gives "B". */
+    static String readsListOfConstants() {
+        return WithAll.LIST.get(1).name();
+    }
+
+    /** Has final static fields whose values cannot be changed. */
+    enum WithStaticValues {
+        ONE;
+
+        static final String TEXT = String.valueOf(5);
+        static final int NUMBER = Integer.parseInt("6");
+        static final int LIMIT = 7;
+        static final WithStaticValues FIRST = ONE;
+    }
+
+    /** Java gives "567ONE". */
+    static String readsStaticValues() {
+        FailedInitialiserPrograms.race();
+        return WithStaticValues.TEXT
+                + WithStaticValues.NUMBER
+                + WithStaticValues.LIMIT
+                + WithStaticValues.FIRST;
+    }
+
+    /** Has static fields that are not final. */
+    enum WithStaticCount {
+        ONE;
+
+        private static int count;
+        static int start = 3;
+
+        static int next() {
+            return ++count;
+        }
+    }
+
+    /** Java gives 1. */
+    static int countsInStaticField() {
+        return WithStaticCount.next();
+    }
+
+    /** Java gives 3. */
+    static int readsStaticField() {
+        return WithStaticCount.start;
+    }
+
+    /** Has a static counter of a class that JMC replaces in the classes that it instruments. */
+    enum WithStaticCounter {
+        ONE;
+
+        static final AtomicInteger NEXT = new AtomicInteger();
+
+        static int next() {
+            return NEXT.incrementAndGet();
+        }
+    }
+
+    /** Java gives 1. */
+    static int countsInStaticCounter() {
+        return WithStaticCounter.next();
+    }
+
+    /** Java gives 1. */
+    static int countsInStaticCounterItself() {
+        return WithStaticCounter.NEXT.incrementAndGet();
+    }
+
+    /** The constant has a class of its own, which uses a static field of the enum. */
+    enum StaticUsedInBody {
+        ONE {
+            @Override
+            int next() {
+                return ++count;
+            }
+        };
+
+        static int count;
+
+        abstract int next();
+    }
+
+    /** Java gives 1. */
+    static int countsInStaticFieldFromBody() {
+        return StaticUsedInBody.ONE.next();
+    }
+
+    /** The constant has a class of its own, which declares a static field. */
+    enum StaticInBody {
+        ONE {
+            static int own;
+
+            @Override
+            int next() {
+                return ++own;
+            }
+        };
+
+        abstract int next();
+    }
+
+    /** Java gives 1. */
+    static int countsInStaticFieldOfBody() {
+        return StaticInBody.ONE.next();
+    }
+
+    /** Is used in a switch. */
+    enum Direction {
+        LEFT,
+        RIGHT
+    }
+
+    /** Java gives 11. */
+    static int switchesOverAllConstants() {
+        int sum = 0;
+        for (Direction direction : Direction.values()) {
+            switch (direction) {
+                case LEFT:
+                    sum += 1;
+                    break;
+                case RIGHT:
+                    sum += 10;
+                    break;
+                default:
+                    throw new IllegalStateException(direction.name());
+            }
+        }
+        return sum;
+    }
+
+    /** Counts in a map of a class beside it. */
+    enum WithHolder {
+        ONE;
+
+        int next() {
+            int next = Counts.COUNTS.getOrDefault(this, 0) + 1;
+            Counts.COUNTS.put(this, next);
+            return next;
+        }
+    }
+
+    /** Holds the state of {@link WithHolder}. */
+    static final class Counts {
+        static final Map<WithHolder, Integer> COUNTS = new HashMap<>();
+
+        private Counts() {}
+    }
+
+    /** Java gives 1. */
+    static int countsBesideTheEnum() {
+        return WithHolder.ONE.next();
+    }
+
     /** Is changed by a class that the agent leaves out. */
     enum ByIgnoredClass {
         ONE;

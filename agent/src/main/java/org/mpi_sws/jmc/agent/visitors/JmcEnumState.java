@@ -49,7 +49,8 @@ import java.util.function.Predicate;
  * <p>Limits: an access by reflection or through a handle, an access in a class that the agent
  * does not transform, a field of an enum outside the instrumented packages, a field of an enum
  * whose class file the loader of the class that uses it does not give as a resource, and state
- * that a constant keeps elsewhere, for example in a static map, are not seen.
+ * that a constant keeps elsewhere, for example in a static field of another class that is not
+ * set again, are not seen.
  */
 final class JmcEnumState {
 

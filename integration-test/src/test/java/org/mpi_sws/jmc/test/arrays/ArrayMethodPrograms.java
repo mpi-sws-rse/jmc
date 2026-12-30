@@ -154,6 +154,11 @@ class ArrayMethodPrograms {
         GREEN
     }
 
+    /** Beside the enum: a use of an array in a field of the enum is refused. */
+    static class Cells {
+        static final int[] cell = new int[1];
+    }
+
     enum Register {
         ONE;
 
@@ -162,7 +167,7 @@ class ArrayMethodPrograms {
         }
 
         void copy() {
-            System.arraycopy(new int[1], 0, cell, 0, 1);
+            System.arraycopy(new int[1], 0, Cells.cell, 0, 1);
         }
 
         String text() {
@@ -177,7 +182,7 @@ class ArrayMethodPrograms {
 
         void alias() {
             int[] a;
-            if ((a = cell) != null) {
+            if ((a = Cells.cell) != null) {
                 a[0] = 1;
             }
         }
@@ -187,11 +192,8 @@ class ArrayMethodPrograms {
             return Arrays.asList(words.length == 2 ? words : new String[] {"x"});
         }
 
-        /** Static: a use of an array in a field of a constant is refused. */
-        private static final int[] cell = {0};
-
         void increment() {
-            cell[0]++;
+            Cells.cell[0]++;
         }
 
         /** Uses no array that another thread can have. */

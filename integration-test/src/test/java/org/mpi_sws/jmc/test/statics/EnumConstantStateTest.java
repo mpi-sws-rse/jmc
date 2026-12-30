@@ -23,7 +23,8 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
  * have left there. The first access of a check to such a field that can change is recorded, the
  * program goes on, and the check ends as not supported after that execution, the first one here.
  * For a field that is not final the declaration decides, for a final one the object in it; not
- * what the program does with it.
+ * what the program does with it. The static fields of an enum, whose static initialiser runs once,
+ * are judged in the same way.
  *
  * <p>The methods can share a JVM: each has an enum of its own, or a field that no other one uses.
  */
@@ -59,6 +60,21 @@ public class EnumConstantStateTest {
                         + " that can change ("
                         + why
                         + "): an enum constant is not created again in every execution, so a"
+                        + " change in one execution is seen by the next",
+                refusalIn(1, strategy, List.of(), program));
+    }
+
+    /** As {@link #refused}, for a static field of the enum. */
+    private static void refusedStatic(
+            String strategy, String type, String field, String why, Supplier<?> program) {
+        assertEquals(
+                "not supported: enum "
+                        + type
+                        + " has the static field "
+                        + field
+                        + " that can change ("
+                        + why
+                        + "): a static field of an enum is not set again in every execution, so a"
                         + " change in one execution is seen by the next",
                 refusalIn(1, strategy, List.of(), program));
     }
@@ -654,17 +670,182 @@ public class EnumConstantStateTest {
     }
 
     /**
-     * Pins a wrong result, a documented limit: state in a static map of the enum is not seen. Java
-     * gives 1 in every execution.
+     * Unrefused, the second execution would give 2: the static map keeps what the first one put.
      */
-    @Test
-    void stateInAStaticMapIsNotSeen() throws JmcCheckerException {
-        assertEquals(
-                List.of(1, 2, 3),
-                observe("random", 3, EnumConstantStatePrograms::countsInStaticMap));
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void stateInAStaticMap(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithStaticMap.class.getName(),
+                "COUNTS",
+                holds("java.util.HashMap"),
+                EnumConstantStatePrograms::countsInStaticMap);
     }
 
-    /** Pins the same for an access in a class that the agent leaves out. Java gives 1. */
+    /**
+     * Pins that a correct program is refused: no execution changes the map, but it could be
+     * changed.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void indexThatIsOnlyRead(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithIndex.class.getName(),
+                "BY_TEXT",
+                holds("java.util.HashMap"),
+                EnumConstantStatePrograms::findsByText);
+    }
+
+    /**
+     * Pins that a correct program is refused: every array counts as state, also one of constants.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void arrayOfTheConstants(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithAll.class.getName(),
+                "ALL",
+                holds(EnumConstantStatePrograms.WithAll.class.getName() + "[]"),
+                EnumConstantStatePrograms::readsArrayOfConstants);
+    }
+
+    /** The list cannot be changed and holds constants: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void listOfTheConstants(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, "B", EnumConstantStatePrograms::readsListOfConstants);
+    }
+
+    /** Two values, a constant of the compiler and a constant of the enum: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void staticFinalFieldsWithValues(String strategy) throws JmcCheckerException {
+        assertTwoRacyChecksInitial(
+                strategy, "567ONE", EnumConstantStatePrograms::readsStaticValues);
+    }
+
+    /** Unrefused, the second execution would give 2. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void staticFieldThatIsNotFinal(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithStaticCount.class.getName(),
+                "count",
+                NOT_FINAL,
+                EnumConstantStatePrograms::countsInStaticField);
+    }
+
+    /** Pins that a correct program is refused: another class only reads the field, always 3. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void staticFieldReadInAnotherClass(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithStaticCount.class.getName(),
+                "start",
+                NOT_FINAL,
+                EnumConstantStatePrograms::readsStaticField);
+    }
+
+    /** Unrefused, the second execution would give 2. The type decides. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void staticCounterUsedInTheEnum(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithStaticCounter.class.getName(),
+                "NEXT",
+                ofType("java.util.concurrent.atomic.AtomicInteger"),
+                EnumConstantStatePrograms::countsInStaticCounter);
+    }
+
+    /**
+     * The class that reads the field names JMC's counter as its type, and the enum has no such
+     * field: the read fails. The refusal is recorded before it.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void staticCounterUsedInAnotherClass(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.WithStaticCounter.class.getName(),
+                "NEXT",
+                ofType("java.util.concurrent.atomic.AtomicInteger"),
+                EnumConstantStatePrograms::countsInStaticCounterItself);
+    }
+
+    /**
+     * The class of the constant has the access; the message names the enum, which declares the
+     * field.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void staticFieldUsedInAConstantWithABody(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.StaticUsedInBody.class.getName(),
+                "count",
+                NOT_FINAL,
+                EnumConstantStatePrograms::countsInStaticFieldFromBody);
+    }
+
+    /** The class of the constant declares the field, and the message names that class. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void staticFieldOfAConstantWithABody(String strategy) {
+        refusedStatic(
+                strategy,
+                EnumConstantStatePrograms.StaticInBody.class.getName() + "$1",
+                "own",
+                NOT_FINAL,
+                EnumConstantStatePrograms::countsInStaticFieldOfBody);
+    }
+
+    /**
+     * The compiler's array of the constants and its table for the switch are left out: as in Java.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void switchOverAllConstants(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, 11, EnumConstantStatePrograms::switchesOverAllConstants);
+    }
+
+    /** The map is in a class beside the enum, which every execution sets again: as in Java. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void stateInAClassBesideTheEnum(String strategy) throws JmcCheckerException {
+        assertTwoChecksInitial(
+                strategy, 1, EnumConstantStatePrograms::countsBesideTheEnum);
+    }
+
+    /**
+     * The initialiser fills the map through a method, once in the JVM and inside the first check.
+     * That is no use by an execution, so the check passes. A later check that uses the map finds
+     * one entry, as in Java, and is refused.
+     */
+    @Test
+    void staticMapFilledByTheInitialiser() throws JmcCheckerException {
+        nameIsUsable(EnumConstantStatePrograms::usesNameOfRegistered);
+        List<Integer> seen = new ArrayList<>();
+        refusedStatic(
+                "random",
+                EnumConstantStatePrograms.FilledByMethod.class.getName(),
+                "BY_NAME",
+                holds("java.util.HashMap"),
+                () -> seen.add(EnumConstantStatePrograms.readsSizeOfFilledMap()));
+        assertEquals(List.of(1), seen);
+    }
+
+    /**
+     * Pins a wrong result, a documented limit: an access in a class that the agent leaves out is
+     * not seen. Java gives 1 in every execution.
+     */
     @Test
     void accessInAnIgnoredClassIsNotSeen() throws JmcCheckerException {
         assertEquals(
@@ -672,7 +853,7 @@ public class EnumConstantStateTest {
                 observe("random", 3, EnumConstantStatePrograms::writesInIgnoredClass));
     }
 
-    /** Pins the same for reflection. Java gives 1. */
+    /** Pins the same wrong result for an access by reflection, which is not seen. Java gives 1. */
     @Test
     void accessByReflectionIsNotSeen() throws JmcCheckerException {
         assertEquals(

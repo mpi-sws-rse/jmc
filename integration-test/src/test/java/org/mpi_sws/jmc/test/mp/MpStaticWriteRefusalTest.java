@@ -95,6 +95,18 @@ public class MpStaticWriteRefusalTest {
                 + " initializer that JMC runs again, so the field would keep the value in the next execution";
     }
 
+    /**
+     * The refusal of a use of a static field of {@code Counted}, which comes before that of the
+     * write.
+     */
+    private static String refusalOfCounted(String field) {
+        return "not supported: enum " + HERE + "Counted has the static field " + field
+                + " that can change (it is not"
+                + " final): a static field of an enum is not set again in every execution,"
+                + " so a change in one"
+                + " execution is seen by the next";
+    }
+
     /** {@code main} inside {@code runMain} has the given outcome, by name and in every mode. */
     static void expect(String outcome, Runnable main) {
         List<String> all = new ArrayList<>();
@@ -444,10 +456,23 @@ public class MpStaticWriteRefusalTest {
         }
     }
 
-    /** An enum is not instrumented, and its initializer is not run again: a write from another class is refused. */
+    /**
+     * The initializer of an enum is not run again: a write from another class is refused, in the
+     * enum's terms.
+     */
     @Test
     void fieldOfAnEnum_isRefused() {
-        expect(refusal("Counted.fromOutside"), () -> Counted.fromOutside = 1);
+        expect(refusalOfCounted("fromOutside"), () -> Counted.fromOutside = 1);
+    }
+
+    /**
+     * The code of an enum reports no event, but its own uses of such a field are refused as well.
+     * Value 0 comes first, so the first execution has the write.
+     */
+    @Test
+    void writeByTheEnumItself_isRefused() {
+        expect(refusalOfCounted("fromInside"),
+                () -> setsOrRequiresSet(Counted::set, () -> Counted.fromInside));
     }
 
     // ------------------------------------------------------------------ limits: a pass that should fail
@@ -457,15 +482,6 @@ public class MpStaticWriteRefusalTest {
             // Only the first check of the JVM starts from the initial value, but the write of value 0 comes first.
             assertEquals(PASSED, Checks.check(o, () -> MpProcess.runMain(() -> setsOrRequiresSet(set, get))));
         }
-    }
-
-    /**
-     * A documented limit, a pass that should fail. The code of an enum is not instrumented, so a write by the enum's
-     * own method is not seen, and the value stays.
-     */
-    @Test
-    void writeByTheEnumItself_isNotNoticed() {
-        passesAndShouldFail(Counted::set, () -> Counted.fromInside);
     }
 
     static class Mixed {

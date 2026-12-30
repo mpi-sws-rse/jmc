@@ -65,23 +65,26 @@ public class LibrarySubclassTest {
     }
 
     /**
-     * Made outside a check, so that the calls are what is refused. The agent does not replace the
-     * classes that an enum names. The fields are static: those of a constant are refused.
+     * Made outside a check, so that the calls are what is refused. The agent leaves this class as
+     * it is and does not run its initializer again. The objects are not in an enum: a use of such
+     * a field of an enum is refused.
      */
-    private enum Made {
-        ONE;
-
+    @JmcIgnoreInstrumentation
+    private static final class Made {
         static final CountingPool pool = new CountingPool();
         static final CountingLock lock = new CountingLock();
         static final CountingMap map = new CountingMap();
         static final CountingReadLock readLock = new CountingReadLock();
         static final CountingWriteLock writeLock = new CountingWriteLock();
         static final Worker worker = new Worker(LibrarySubclassTest::fail);
+
+        /** The call initializes the class. */
+        static void make() {}
     }
 
     @BeforeAll
     static void makeOutsideACheck() {
-        Made.valueOf("ONE");
+        Made.make();
     }
 
     private static JmcModelCheckerReport check(String strategy, Runnable program)

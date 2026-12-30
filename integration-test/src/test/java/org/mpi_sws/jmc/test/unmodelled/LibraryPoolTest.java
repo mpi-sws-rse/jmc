@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -29,12 +30,11 @@ import java.util.function.Consumer;
 public class LibraryPoolTest {
 
     /**
-     * The agent does not replace the classes that an enum names, so these are pools of the JDK. The
-     * fields are static: those of a constant are refused.
+     * The agent leaves this class as it is, so these are pools of the JDK. They are not in an
+     * enum: a use of such a field of an enum is refused.
      */
-    private enum Pools {
-        ONE;
-
+    @JmcIgnoreInstrumentation
+    private static final class Pools {
         static final ThreadPoolExecutor pool =
                 new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
         static final ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);

@@ -43,7 +43,9 @@ import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
-/** The calls that report an access to a field of an enum constant that can change. */
+/**
+ * The calls that report an access to a field of an enum constant, or of an enum, that can change.
+ */
 class JmcEnumStateTest {
 
     /** Everything in this package, and the classes that a test makes itself. */
@@ -170,6 +172,89 @@ class JmcEnumStateTest {
         }
     }
 
+    /** Has static fields: two that can change, three final ones with objects, and values. */
+    enum Statics {
+        ONE,
+        TWO;
+
+        static int count;
+        static long wide = 1;
+        static final int[] CELLS = {3};
+        static final List<Statics> ALL = List.of(values());
+        static final AtomicInteger COUNTER = new AtomicInteger(2);
+        static final String TEXT = String.valueOf(5);
+        static final int NUMBER = Integer.parseInt("6");
+        static final int LIMIT = 7;
+        static final Statics FIRST = ONE;
+
+        static {
+            count = CELLS[0] + COUNTER.get();
+        }
+
+        static int next() {
+            return ++count;
+        }
+
+        static long widen(long by) {
+            wide += by;
+            return by;
+        }
+
+        int sum() {
+            return CELLS.length + ALL.size() + COUNTER.get();
+        }
+
+        static String all() {
+            return TEXT + NUMBER + LIMIT + FIRST + TWO + values().length;
+        }
+    }
+
+    static class StaticUser {
+        int seen;
+
+        StaticUser() {
+            Statics.count = 3;
+            seen = Statics.CELLS[0];
+        }
+
+        static int read() {
+            return Statics.count
+                    + Statics.NUMBER
+                    + Statics.ALL.size()
+                    + Statics.COUNTER.get()
+                    + Statics.ONE.ordinal();
+        }
+    }
+
+    static class SwitchUser {
+        static int number(Statics constant) {
+            switch (constant) {
+                case ONE:
+                    return 1;
+                case TWO:
+                    return 2;
+                default:
+                    return 0;
+            }
+        }
+    }
+
+    /** The class of the constant declares a static field and uses one of the enum. */
+    enum StaticBody {
+        ONE {
+            static int own;
+
+            @Override
+            int get() {
+                return own + shared;
+            }
+        };
+
+        static int shared;
+
+        abstract int get();
+    }
+
     static class User {
         int seen;
 
@@ -268,7 +353,7 @@ class JmcEnumStateTest {
         return instruction instanceof MethodInsnNode call
                 && call.getOpcode() == Opcodes.INVOKESTATIC
                 && call.owner.equals("org/mpi_sws/jmc/runtime/JmcRefusal")
-                && call.name.startsWith("enumState");
+                && (call.name.startsWith("enumState") || call.name.startsWith("enumStatic"));
     }
 
     private static boolean isCall(AbstractInsnNode instruction, String name, String descriptor) {
@@ -291,16 +376,25 @@ class JmcEnumStateTest {
         return (String) ((LdcInsnNode) instruction).cst;
     }
 
+    private static boolean isStatic(FieldInsnNode access) {
+        return access.getOpcode() == Opcodes.GETSTATIC || access.getOpcode() == Opcodes.PUTSTATIC;
+    }
+
+    private static boolean isRead(FieldInsnNode access) {
+        return access.getOpcode() == Opcodes.GETFIELD || access.getOpcode() == Opcodes.GETSTATIC;
+    }
+
     /** The enum that the call for an access names and where the call stands; null without one. */
     private static String callOf(FieldInsnNode access) {
         AbstractInsnNode call = access.getPrevious();
-        if (isCall(call, "enumStateUsed", "(Ljava/lang/String;Ljava/lang/String;)V")) {
+        String prefix = isStatic(access) ? "enumStatic" : "enumState";
+        if (isCall(call, prefix + "Used", "(Ljava/lang/String;Ljava/lang/String;)V")) {
             assertEquals(access.name, text(call.getPrevious()));
             return text(call.getPrevious().getPrevious()) + "." + access.name + ": " + BEFORE;
         }
         if (isCall(
                 call,
-                "enumStateOfType",
+                prefix + "OfType",
                 "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
             AbstractInsnNode fieldType = call.getPrevious();
             AbstractInsnNode name = fieldType.getPrevious();
@@ -308,14 +402,14 @@ class JmcEnumStateTest {
             return text(name.getPrevious()) + "." + access.name + ": " + text(fieldType);
         }
         AbstractInsnNode copy = access.getNext();
-        if (access.getOpcode() != Opcodes.GETFIELD || copy.getOpcode() != Opcodes.DUP) {
+        if (!isRead(access) || copy.getOpcode() != Opcodes.DUP) {
             return null;
         }
         AbstractInsnNode type = copy.getNext();
         AbstractInsnNode field = type.getNext();
         if (!isCall(
                 field.getNext(),
-                "enumStateRead",
+                prefix + "Read",
                 "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V")) {
             return null;
         }
@@ -334,8 +428,8 @@ class JmcEnumStateTest {
                 if (instruction instanceof FieldInsnNode access) {
                     String call = callOf(access);
                     if (call != null) {
-                        String kind = access.getOpcode() == Opcodes.GETFIELD ? " get " : " put ";
-                        found.add(method.name + kind + call);
+                        String kind = isRead(access) ? " get " : " put ";
+                        found.add(method.name + kind + (isStatic(access) ? "static " : "") + call);
                     }
                 }
             }
@@ -729,6 +823,173 @@ class JmcEnumStateTest {
         byte[] changed = addCalls(classFile(FieldInBodyOnly.class));
         assertEquals(0, calls(changed));
         assertBracketed(changed, 0);
+    }
+
+    /**
+     * The two fields that are not final and the counter have the call before the access, the array
+     * and the list after the read. No call: the static initialiser, the four values, the constants,
+     * and the compiler's array of them, which values() reads.
+     */
+    @Test
+    void staticFieldsInAnEnum() throws Exception {
+        String of = "static " + Statics.class.getName();
+        byte[] changed = addCalls(classFile(Statics.class));
+        assertEquals(
+                sorted(
+                        "next get " + of + ".count: " + BEFORE,
+                        "next put " + of + ".count: " + BEFORE,
+                        "widen get " + of + ".wide: " + BEFORE,
+                        "widen put " + of + ".wide: " + BEFORE,
+                        "sum get " + of + ".CELLS: " + AFTER,
+                        "sum get " + of + ".ALL: " + AFTER,
+                        "sum get " + of + ".COUNTER: java.util.concurrent.atomic.AtomicInteger"),
+                reported(changed));
+        assertBracketed(changed, 0);
+    }
+
+    /** Also in a constructor, which is one of a class that is no enum. */
+    @Test
+    void staticFieldsInAnotherClass() throws Exception {
+        String of = "static " + Statics.class.getName();
+        assertEquals(
+                sorted(
+                        "<init> put " + of + ".count: " + BEFORE,
+                        "<init> get " + of + ".CELLS: " + AFTER,
+                        "read get " + of + ".count: " + BEFORE,
+                        "read get " + of + ".ALL: " + AFTER,
+                        "read get " + of + ".COUNTER: java.util.concurrent.atomic.AtomicInteger"),
+                reported(addCalls(classFile(StaticUser.class))));
+    }
+
+    /**
+     * The JVM verifies the classes in every mode, with seven calls and five. The initialiser leaves
+     * 3 + 2 in the count, so the next one is 6; one cell, two constants and 2 are 5.
+     */
+    @Test
+    void usesOfStaticFieldsRunAsBefore() throws Exception {
+        for (InstrumentationLevel level : InstrumentationLevel.values()) {
+            for (boolean managed : new boolean[] {false, true}) {
+                String where = level + ", managed " + managed;
+                byte[] changed = transform(classFile(Statics.class), level, managed);
+                byte[] user = transform(classFile(StaticUser.class), level, managed);
+                assertEquals(7, calls(changed), where);
+                assertEquals(5, calls(user), where);
+                Files loader =
+                        new Files()
+                                .with(internal(Statics.class), changed)
+                                .with(internal(StaticUser.class), user);
+                Class<?> type = Class.forName(Statics.class.getName(), true, loader);
+                assertSame(loader, type.getClassLoader(), where);
+                assertEquals(6, call(type, null, "next"), where);
+                assertEquals(7L, call(type, null, "widen", 7L), where);
+                assertEquals(5, call(type, type.getEnumConstants()[0], "sum"), where);
+                assertEquals("567ONETWO2", call(type, null, "all"), where);
+                Class<?> loaded = Class.forName(StaticUser.class.getName(), true, loader);
+                assertSame(loader, loaded.getClassLoader(), where);
+            }
+        }
+    }
+
+    /** The access names either class; the call names the one that declares the field. */
+    @Test
+    void staticFieldsOfAConstantWithABody() throws Exception {
+        String of = "get get static " + StaticBody.class.getName();
+        assertEquals(
+                sorted(of + "$1.own: " + BEFORE, of + ".shared: " + BEFORE),
+                reported(addCalls(classFile(internal(StaticBody.class) + "$1"))));
+    }
+
+    /** The class with the switch reads the compiler's table, whose class reads the constants. */
+    @Test
+    void switchOverAnEnum() throws Exception {
+        byte[] file = classFile(SwitchUser.class);
+        List<String> tables = new ArrayList<>();
+        for (MethodNode method : node(file).methods) {
+            for (AbstractInsnNode instruction : method.instructions) {
+                if (instruction instanceof FieldInsnNode access) {
+                    assertTrue(access.name.startsWith("$SwitchMap$"), access.name);
+                    tables.add(access.owner);
+                }
+            }
+        }
+        assertEquals(1, tables.size());
+        assertSame(file, addCalls(file));
+        byte[] table = classFile(tables.get(0));
+        assertSame(table, addCalls(table));
+    }
+
+    /** Makes a class with a field {@code public static int n} that has more flags. */
+    private static byte[] madeStatic(String name, int access, int more) {
+        ClassWriter writer = new ClassWriter(0);
+        int all = Opcodes.ACC_PUBLIC | access;
+        writer.visit(Opcodes.V17, all, name, null, "java/lang/Object", null);
+        int flags = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | more;
+        writer.visitField(flags, "n", "I", null, null).visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** Makes a class with a static method that reads the static field {@code n} of the owner. */
+    private static byte[] staticReader(String owner) {
+        ClassWriter writer = new ClassWriter(0);
+        int access = Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER;
+        writer.visit(Opcodes.V17, access, "made/Reader", null, "java/lang/Object", null);
+        MethodVisitor method =
+                writer.visitMethod(
+                        Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "read", "()I", null, null);
+        method.visitCode();
+        method.visitFieldInsn(Opcodes.GETSTATIC, owner, "n", "I");
+        method.visitInsn(Opcodes.IRETURN);
+        method.visitMaxs(1, 0);
+        method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** The access names the class of a constant, which inherits the field from the enum. */
+    @Test
+    void staticFieldNamedThroughAConstantWithABody() {
+        Files loader =
+                new Files()
+                        .with("made/Constant", madeStatic("made/Constant", Opcodes.ACC_ENUM, 0))
+                        .with(
+                                "made/Constant$1",
+                                made("made/Constant$1", "made/Constant", 0, false));
+        for (String owner : List.of("made/Constant", "made/Constant$1")) {
+            assertEquals(
+                    List.of("read get static made.Constant.n: " + BEFORE),
+                    reported(JmcEnumState.addCalls(staticReader(owner), loader, SCOPE)),
+                    owner);
+        }
+    }
+
+    /**
+     * None of these fields is final, so that only what is named decides: the flag of a constant,
+     * the flag of the compiler, a class that is no enum, and an enum outside the scope.
+     */
+    @Test
+    void staticFieldsWithoutACall() {
+        byte[] file = staticReader("made/Constant");
+        Map<String, byte[]> owners = new HashMap<>();
+        owners.put("constant", madeStatic("made/Constant", Opcodes.ACC_ENUM, Opcodes.ACC_ENUM));
+        owners.put(
+                "added by the compiler",
+                madeStatic("made/Constant", Opcodes.ACC_ENUM, Opcodes.ACC_SYNTHETIC));
+        owners.put("no enum", madeStatic("made/Constant", 0, 0));
+        owners.forEach(
+                (what, owner) ->
+                        assertSame(
+                                file,
+                                JmcEnumState.addCalls(
+                                        file, new Files().with("made/Constant", owner), SCOPE),
+                                what));
+        Files loader =
+                new Files().with("made/Constant", madeStatic("made/Constant", Opcodes.ACC_ENUM, 0));
+        assertSame(
+                file,
+                JmcEnumState.addCalls(
+                        file, loader, name -> SCOPE.test(name) && !name.equals("made.Constant")),
+                "outside the scope");
     }
 
     /** Such an enum without an initialiser needs no call. */

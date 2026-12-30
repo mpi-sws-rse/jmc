@@ -432,6 +432,44 @@ final class StaticsAsm {
         }
     }
 
+    /** The call before an access to a static field of an enum that is not final. */
+    private static final String ENUM_STATIC_USED =
+            "INVOKESTATIC org/mpi_sws/jmc/runtime/JmcRefusal"
+                    + ".enumStaticUsed(Ljava/lang/String;Ljava/lang/String;)V";
+
+    /**
+     * Removes the calls that tell the runtime of an access to a static field of an enum that is
+     * not final, and what pushes their arguments, after checking that each stands directly before
+     * an access to the field that it names.
+     *
+     * @param cn the class, which is changed
+     * @return for each call the method, the name of the called method, the class and the field,
+     *     sorted
+     */
+    static List<String> removeEnumStaticCalls(ClassNode cn) {
+        List<String> out = new ArrayList<>();
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode i : real(m)) {
+                if (!(i instanceof MethodInsnNode) || !describe(i).equals(ENUM_STATIC_USED)) {
+                    continue;
+                }
+                AbstractInsnNode field = i.getPrevious();
+                AbstractInsnNode type = field.getPrevious();
+                String name = (String) ((LdcInsnNode) field).cst;
+                require(i.getNext() instanceof FieldInsnNode
+                        && ((FieldInsnNode) i.getNext()).name.equals(name), cn,
+                        "no access to " + name + " after the call");
+                out.add(m.name + m.desc + " enumStaticUsed "
+                        + ((LdcInsnNode) type).cst + " " + name);
+                m.instructions.remove(type);
+                m.instructions.remove(field);
+                m.instructions.remove(i);
+            }
+        }
+        Collections.sort(out);
+        return out;
+    }
+
     /**
      * Fails if a condition on a class does not hold.
      *
