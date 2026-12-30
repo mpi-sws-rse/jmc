@@ -190,6 +190,8 @@ final class SharedArrays {
             SEEN.put(new Key(array, GONE), seen);
         }
         long last = LAST_EVENT.getOrDefault(task, 0L);
+        int first = from;
+        int afterLast = end;
         for (Iterator<Access> all = seen.iterator(); all.hasNext(); ) {
             Access earlier = all.next();
             if (earlier.task != task) {
@@ -200,25 +202,20 @@ final class SharedArrays {
                     found = true;
                     return true;
                 }
-            } else if (earlier.write == write && from <= earlier.from && earlier.end <= end) {
-                all.remove();
+            } else if (earlier.write == write) {
+                if (from <= earlier.from && earlier.end <= end) {
+                    all.remove();
+                } else if (earlier.events == events && earlier.from <= from && from <= earlier.end) {
+                    // A loop over the elements gives one range.
+                    all.remove();
+                    first = earlier.from;
+                    afterLast = Math.max(end, earlier.end);
+                }
             }
         }
-        Access before = seen.peekLast();
-        if (before != null
-                && before.task == task
-                && before.write == write
-                && before.events == events
-                && before.from <= from
-                && from <= before.end) {
-            // A loop over the elements gives one range.
-            seen.removeLast();
-            seen.addLast(new Access(task, write, before.from, Math.max(end, before.end), events));
-        } else {
-            seen.addLast(new Access(task, write, from, end, events));
-            if (seen.size() > MOST_RANGES) {
-                seen.removeFirst();
-            }
+        seen.addLast(new Access(task, write, first, afterLast, events));
+        if (seen.size() > MOST_RANGES) {
+            seen.removeFirst();
         }
         return false;
     }

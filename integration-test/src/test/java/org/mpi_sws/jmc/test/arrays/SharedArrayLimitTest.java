@@ -32,6 +32,8 @@ class SharedArrayLimitTest {
 
     private int field;
 
+    private int[] shared;
+
     private volatile boolean ready;
 
     private List<String> limits(String strategy, Runnable program) throws Exception {
@@ -70,29 +72,23 @@ class SharedArrayLimitTest {
     }
 
     /** The code of an enum has no events. */
-    enum Table {
-        A,
-        B;
+    enum Code {
+        ONE;
 
-        private static final Table[] ALL = values();
-        static final String[] NAMES = {"a", "b"};
-        private final int[] count = new int[1];
-        private final long[] wide = new long[1];
-
-        static Table of(int i) {
-            return ALL[i];
+        void increment(int[] a) {
+            a[0]++;
         }
 
-        void increment() {
-            count[0]++;
+        void addWide(long[] a) {
+            a[0] = a[0] + 1L;
         }
 
-        void addWide() {
-            wide[0] = wide[0] + 1L;
+        void set(Object[] a, Object value) {
+            a[0] = value;
         }
 
-        void set() {
-            NAMES[0] = "a";
+        Object get(Object[] a) {
+            return a[0];
         }
     }
 
@@ -138,15 +134,54 @@ class SharedArrayLimitTest {
                             }
                         });
             }
+            case "field before" -> {
+                Runnable add =
+                        () -> {
+                            int one = field + 1;
+                            a[0] = a[0] + one;
+                        };
+                run(add, add);
+            }
+            case "array in a field" -> {
+                shared = a;
+                run(() -> shared[0] = shared[0] + 1, () -> shared[0] = shared[0] + 1);
+            }
+            case "empty block before" -> {
+                Object lock = new Object();
+                Runnable add =
+                        () -> {
+                            synchronized (lock) {
+                                // nothing
+                            }
+                            a[0]++;
+                        };
+                run(add, add);
+            }
+            case "neighbours" -> {
+                Runnable sums =
+                        () -> {
+                            int[] b = new int[20_000];
+                            for (int i = 1; i < b.length; i++) {
+                                b[i] = b[i - 1] + 1;
+                            }
+                        };
+                run(sums, sums);
+            }
             case "with main" -> {
                 Thread t = new Thread(() -> a[0]++);
                 t.start();
                 a[0]++;
                 join(t);
             }
-            case "enum" -> run(Table.A::increment, Table.A::increment);
-            case "enum, wide" -> run(Table.A::addWide, Table.A::addWide);
-            case "enum, object" -> run(Table.A::set, () -> field = Table.NAMES[0].length());
+            case "enum" -> run(() -> Code.ONE.increment(a), () -> Code.ONE.increment(a));
+            case "enum, wide" -> {
+                long[] w = new long[1];
+                run(() -> Code.ONE.addWide(w), () -> Code.ONE.addWide(w));
+            }
+            case "enum, object" -> {
+                Object[] o = new Object[1];
+                run(() -> Code.ONE.set(o, "x"), () -> field = Code.ONE.get(o) == null ? 0 : 1);
+            }
             // Not shared.
             case "threads in an array" -> run(() -> field = 1, () -> field = 2);
             case "variable arguments" -> run(() -> String.format("%d %d", 1, 2), () -> String.format("%s", "x"));
@@ -265,12 +300,12 @@ class SharedArrayLimitTest {
                 field = a[0] + a[1];
                 pool.shutdown();
             }
-            case "enum table" -> run(() -> field = Table.of(1).ordinal(), () -> field = Table.of(0).ordinal());
             case "enum, one thread" -> {
-                Table.A.increment();
-                Table.A.addWide();
-                Table.A.set();
-                run(() -> field = 1);
+                Object[] o = new Object[1];
+                Code.ONE.increment(a);
+                Code.ONE.addWide(new long[1]);
+                Code.ONE.set(o, "x");
+                run(() -> field = Code.ONE.get(o) == null ? 0 : 1, () -> field = a[0]);
             }
             case "own arrays" -> {
                 Runnable own =
@@ -288,6 +323,7 @@ class SharedArrayLimitTest {
     @CsvSource({
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
+        "random, field before", "random, array in a field", "random, empty block before",
         "random, two locks", "random, with main", "random, enum", "random, 'enum, wide'", "random, 'enum, object'"
     })
     void shared(String strategy, String program) throws Exception {
@@ -311,7 +347,8 @@ class SharedArrayLimitTest {
             strings = {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
                 "lock", "volatile", "atomic", "pool",
-                "halves", "even and odd", "clean-up", "terminated pool", "enum table", "enum, one thread", "failed store", "many arrays"
+                "halves", "even and odd", "clean-up", "terminated pool", "enum, one thread",
+                "failed store", "many arrays", "neighbours"
             })
     void notShared(String program) throws Exception {
         // Under pct a loop that looks again can keep the others from their turn.
