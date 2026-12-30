@@ -16,6 +16,7 @@
 # <module>/build/test-selection:
 #
 #   found, ran, problems   the tests to run, those that started, and what went wrong
+#   skipped                the tests, or rows of them, that are in the results as skipped, of classes that started
 #   logs/                  the output of each invocation, with what the tests have printed
 #   results/               the results of JUnit for each invocation
 #
@@ -221,8 +222,30 @@ while read -r TEST; do
   esac
 done < <(comm -13 "$OUT/found" "$OUT/ran")
 
+# A test that an assumption ended has started and is in the results of JUnit as skipped: named here, since it has
+# shown nothing. A row of a parameterized test counts by itself, and the results name it without its method, as in
+# "Class#[1] random". A test that a condition has kept from starting is in the results as skipped too; it is left
+# out if no test of its class has started, and its class is not one of the tests to run then. The output of the
+# tests is left out, as in keep: a test can print such lines.
+find "$OUT/results" -name 'TEST-*.xml' -print0 | sort -z | xargs -0 -r awk -v ran="$OUT/ran" '
+  BEGIN { while ((getline line < ran) > 0) { sub(/#.*/, "", line); started[line] = 1 } }
+  FNR == 1 { cut = 0 }
+  /^ *<system-(out|err)><!\[CDATA\[/ { cut = 1 }
+  !cut && /^ *<testcase / {
+    name = $0; sub(/.*<testcase name="/, "", name); sub(/".*/, "", name)
+    class = $0; sub(/.* classname="/, "", class); sub(/".*/, "", class)
+  }
+  !cut && /^ *<skipped/ && class in started { print class "#" name }
+  /\]\]><\/system-(out|err)>/ { cut = 0 }
+' > "$OUT/skipped"
+
 echo "===================== test summary (elapsed ${SECONDS}s) ====================="
-echo "Found by JUnit: $(wc -l < "$OUT/found"). Ran: $(comm -12 "$OUT/found" "$OUT/ran" | wc -l)."
+echo "Found by JUnit: $(wc -l < "$OUT/found"). Ran: $(comm -12 "$OUT/found" "$OUT/ran" | wc -l)." \
+  "Ended as skipped, tests or rows of them: $(wc -l < "$OUT/skipped")."
+if [ -s "$OUT/skipped" ]; then
+  head -n 50 "$OUT/skipped" | cut -c 1-300 | sed 's/^/  skipped: /'
+  [ "$(wc -l < "$OUT/skipped")" -le 50 ] || echo "  and more, see $OUT/skipped"
+fi
 if [ -s "$OUT/problems" ]; then
   cat "$OUT/problems"
   exit 1

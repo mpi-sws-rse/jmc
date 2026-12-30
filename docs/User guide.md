@@ -373,7 +373,8 @@ There are two remedies:
   and the Gradle plugin has no setting for it. Much of what it cannot handle ends with "not supported", for example an
   interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
   and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
-  keep their values from one execution to the next. A check also ends with "not supported" once a
+  keep their values from one execution to the next; a check that uses one of an enum that can change ends with "not
+  supported" (see the paragraph on enums). A check also ends with "not supported" once a
   class outside the instrumented packages has been loaded that reads or writes a static field of a
   class inside them: that access would not initialise the class. The message names the class; have
   it instrumented too. The JVM does not show the agent a class that is loaded while another class
@@ -401,6 +402,34 @@ Two more uses of static initialisers end a check with "not supported":
   instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
   has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
   runs again at the first use in every execution and its exception is the program's, as in Java.
+
+An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
+set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
+constant that can change: a field that is not final, or a final one that holds an object that can change. An object
+of these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a `Class`, an object of exactly the
+class `BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it,
+and a list, set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection
+that can be changed and an object of a class of the program that has fields are taken as state, also if the program
+only reads them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread`,
+`ThreadLocal`, `Vector` or `Stack` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
+an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
+thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
+every run of the program: a value that the initialiser computes from something an execution can change, such as a
+static field of another class, stays as the first execution computed it, and nothing tells you; only with
+`jmcManagedStatics`, and only if the value comes from a static field of an instrumented class that JMC initialises,
+the check ends as not supported. What another thread does in that time is refused. An object of a class of the
+program without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your
+own that keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the
+initialiser of a field of a constant can have a field for its constant and is then state. An access through
+`java.lang.reflect.Field` counts as a direct one, and there an enum outside the instrumented packages counts too; but not
+with `instrumentationLevel=sync_points_only`, and not from a method of an enum or of a class with a finalizer. Not noticed: an access through a field updater, one in a class that is not
+instrumented or is marked `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
+elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
+what the last one wrote. A static field of an enum is judged like a field of a constant, with or without
+`jmcManagedStatics`, since the static
+initialiser of an enum runs once: one that is not final, or a final one that holds an object that can change, such as a
+map from names to constants or an array of the constants, ends the check as not supported when it is used. Keep such
+a table in a class beside the enum.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.

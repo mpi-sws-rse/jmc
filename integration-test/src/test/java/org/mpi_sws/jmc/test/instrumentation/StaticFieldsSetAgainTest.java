@@ -107,10 +107,22 @@ public class StaticFieldsSetAgainTest {
         answers(false, OUTER + "WithoutInitializer");
     }
 
-    /** An enum is not instrumented: each execution finds what the earlier one wrote. */
+    /**
+     * The initializer of an enum runs once in both modes, so the second execution would find what
+     * the first one wrote: the first use in a check ends the check as not supported.
+     */
     @Test
-    void enumWithStaticField() throws Exception {
-        assertEquals(List.of(1, 2, 3), values(StaticFieldsProgram::ofAnEnum));
+    void enumWithStaticField() {
+        JmcCheckerException refusal =
+                assertThrows(
+                        JmcCheckerException.class, () -> values(StaticFieldsProgram::ofAnEnum));
+        assertEquals(
+                "not supported: enum "
+                        + OUTER
+                        + "Constants has the static field x that can change (it is not final): a"
+                        + " static field of an enum is not set again in every execution, so a"
+                        + " change in one execution is seen by the next",
+                refusal.getMessage());
         answers(false, OUTER + "Constants");
     }
 

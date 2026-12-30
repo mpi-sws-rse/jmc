@@ -103,9 +103,11 @@ tasks.test {
     dependsOn("agentJar")
     // One test compares the agent's output over the compiled test classes of these modules.
     dependsOn(":integration-test:testClasses", ":core:testClasses")
-    // The comparison with a reference agent needs that agent's jar; it runs only when given.
-    if (System.getenv("JMC_STATICINIT_REF_AGENT_JAR") == null) {
-        exclude("**/OffModeReferenceIdentity*")
+    // One test compares with a reference agent if one is given: a run with it is another run.
+    val referenceAgent = providers.environmentVariable("JMC_STATICINIT_REF_AGENT_JAR")
+    inputs.property("referenceAgent", referenceAgent.orElse(""))
+    if (referenceAgent.isPresent) {
+        inputs.files(referenceAgent.get()).withPropertyName("referenceAgentJar")
     }
 }
 
