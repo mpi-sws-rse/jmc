@@ -134,7 +134,7 @@ that main has not joined and that does not end with its execution". It names the
   For a process of the message-passing API the limit is at least 30 s.
 
 The same holds for a task of a thread pool; the thread is then the worker that runs it. It also holds for a second check in
-the same JVM, which waits for the threads that an earlier check has left and is refused if one does not end.
+the same JVM, which waits for the threads and processes that an earlier check has left and is refused if one does not end.
 
 A second `start()` of a thread throws `IllegalThreadStateException`, as in Java. If another thread has made the first one, the
 check refuses it, also when a join fixes the order: which of the two fails is no event.

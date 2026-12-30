@@ -66,11 +66,13 @@ class ThreadsAfterMainTest {
     /** The clean-up of a process still runs when its check has failed. */
     @Test
     void theNextCheckDoesNotSeeTheWriteOfAProcess() throws Exception {
+        PlainLocks.forgetCleanUps();
         String message =
                 assertThrows(JmcCheckerException.class, () -> check("must", 20, "process of a failed check"))
                         .getMessage();
         assertTrue(message.contains("had not ended"), message);
         check("must", 20, "looks twice");
+        assertEquals("ended", PlainLocks.seenByMain());
     }
 
     @Test

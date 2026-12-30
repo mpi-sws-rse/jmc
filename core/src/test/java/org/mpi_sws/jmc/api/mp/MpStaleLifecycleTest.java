@@ -206,11 +206,22 @@ class MpStaleLifecycleTest {
      * {@code point} only after creating {@code responder}, and that creation waits at the barrier
      * until the holder has ended: {@code point} is not reached while the holder is held. Once let go,
      * the holder removes its own future, exits silently, the creation proceeds, and the run completes
-     * (1 iteration, 0 blocked).
+     * (1 iteration, 0 blocked). The start of the next run is told nothing of the holder here.
      */
     @Test
     void m1_barrier_newRunWaitsForTheStaleThread_thenCompletes() throws Exception {
+        m1a(true);
+    }
+
+    /** As above, but the next run knows the holder: it waits before its main begins. */
+    @Test
+    void m1_start_newRunWaitsForTheStaleThread_thenCompletes() throws Exception {
+        m1a(false);
+    }
+
+    private static void m1a(boolean unknownToTheNextRun) throws Exception {
         Hold h = new Hold();
+        h.unknownToTheNextRun = unknownToTheNextRun;
         h.release.countDown();
         try {
             m1a(h);
@@ -223,9 +234,11 @@ class MpStaleLifecycleTest {
     private static void m1a(Hold h) throws Exception {
         holdingRunFails(h, true);
         assertTrue(h.thread.isAlive(), "the held holder is alive");
+        CountDownLatch began = new CountDownLatch(1);
         CountDownLatch point = new CountDownLatch(1);
         CountDownLatch go = new CountDownLatch(1);
         Future<JmcModelCheckerReport> run2 = start("ci1-r3-next", 1, 11L, () -> {
+            began.countDown();
             final Tid main = MpProcess.self();
             MpProcess.Handle responder = MpProcess.spawn("responder", () -> {
                 Ping p = Channel.recv(M, Ping.class);
@@ -240,6 +253,7 @@ class MpStaleLifecycleTest {
         List<String> seen = new ArrayList<>();
         boolean earlyPoint = point.await(3, TimeUnit.SECONDS);
         seen.add("point reached while the holder was held: " + earlyPoint);
+        seen.add("main began while the holder was held: " + (began.getCount() == 0));
         h.letGo.countDown();
         h.thread.join(10_000L);
         seen.add("holder alive after it was let go: " + h.thread.isAlive());
@@ -250,6 +264,7 @@ class MpStaleLifecycleTest {
                 : "total " + o.report().getTotalIterations() + " blocked " + o.report().getBlockedIterations()));
         System.out.println("CI1-R3 m1a " + seen);
         assertEquals(List.of("point reached while the holder was held: false",
+                "main began while the holder was held: " + h.unknownToTheNextRun,
                 "holder alive after it was let go: false", "point reached after it was let go: true",
                 "next run: total 1 blocked 0"), seen);
     }

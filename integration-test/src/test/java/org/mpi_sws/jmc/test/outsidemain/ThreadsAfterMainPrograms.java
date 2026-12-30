@@ -185,12 +185,14 @@ final class ThreadsAfterMainPrograms {
                             MpProcess.spawn(
                                     "waits",
                                     () -> {
-                                        Channel.send(CommunicationModel.ASYN, other.tid(), new Ready());
                                         try {
+                                            Channel.send(CommunicationModel.ASYN, other.tid(), new Ready());
                                             Channel.recv(CommunicationModel.ASYN);
                                         } finally {
+                                            PlainLocks.cleanUpBegins();
                                             PlainLocks.sleep(1500);
                                             written = 1;
+                                            PlainLocks.cleanUpEnds();
                                         }
                                     });
                             other.await();
@@ -201,6 +203,7 @@ final class ThreadsAfterMainPrograms {
                 // The write of the check before is due between the two looks.
                 MpProcess.runMain(
                         () -> {
+                            PlainLocks.mainBegins();
                             PlainLocks.sleep(1000);
                             if (written != 0) {
                                 throw new AssertionError("a process of an earlier check has written");

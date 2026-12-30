@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.outsidemain;
 
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -12,6 +13,35 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 final class PlainLocks {
 
     private static volatile int round = 0;
+
+    /** The clean-ups that have begun and ended, and whether main of a later check began between the two. */
+    private static final AtomicInteger BEGUN = new AtomicInteger();
+
+    private static final AtomicInteger ENDED = new AtomicInteger();
+    private static volatile String seenByMain = "main has not run";
+
+    static void forgetCleanUps() {
+        BEGUN.set(0);
+        ENDED.set(0);
+        seenByMain = "main has not run";
+    }
+
+    static void cleanUpBegins() {
+        BEGUN.incrementAndGet();
+    }
+
+    static void cleanUpEnds() {
+        ENDED.incrementAndGet();
+    }
+
+    static void mainBegins() {
+        int begun = BEGUN.get();
+        seenByMain = begun == 0 ? "no clean-up" : ENDED.get() == begun ? "ended" : "not ended";
+    }
+
+    static String seenByMain() {
+        return seenByMain;
+    }
 
     private final ReentrantLock[] locks = {new ReentrantLock(), new ReentrantLock()};
     private final Object monitor = new Object();
