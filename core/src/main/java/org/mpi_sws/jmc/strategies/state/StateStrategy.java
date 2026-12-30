@@ -800,6 +800,11 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     }
 
     @Override
+    public boolean repeatsExecutions() {
+        return true;
+    }
+
+    @Override
     public boolean knowsUpdateEvents() {
         return true;
     }

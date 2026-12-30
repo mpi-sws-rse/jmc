@@ -188,6 +188,16 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy runs the beginning of an earlier execution again and needs the program to do the
+     * same there. It cannot use a program whose random numbers differ in each execution.
+     *
+     * @return {@code true} if it does; {@code false} by default
+     */
+    default boolean repeatsExecutions() {
+        return false;
+    }
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read

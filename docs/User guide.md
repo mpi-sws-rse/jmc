@@ -377,7 +377,7 @@ not repeat an execution" and names the first difference. This says nothing about
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
 - a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
   start. The class can be one that the compiler adds, as for a `switch` over an enum;
-- the clock, and random numbers other than those of `JmcRandom` and `ThreadLocalRandom`.
+- the clock, and random numbers that a library draws.
 
 The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
 first time after another recorded step, such as a write of a field that threads can share, making a lock, or the use of
@@ -474,8 +474,38 @@ explored.
 `ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
 that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.
 
-**Not noticed:** random numbers of Java itself, such as `java.util.Random` and `Math.random()`. No strategy chooses or
-records them. A check tries the values that happen to come, and it can say "completed" although another value fails.
+Random numbers of Java itself are chosen by no strategy:
+
+- With a fixed seed, as in `new Random(5)`, the numbers are the same in every execution, if each execution makes the
+  generator. The check covers these numbers only.
+- Without one, as with `new Random()`, `Math.random()`, `Collections.shuffle(list)`, `new SplittableRandom()` or any
+  `SecureRandom`, they differ in each execution. `trust`, `must`, `jmt` and `mp-state`, and those built on them, repeat
+  executions and end the check with "not supported" and the name of the call, also if `setSeed` follows. Under the other
+  strategies a check tries the numbers that happen to come, and a failure that depends on them may not come again.
+- `UUID.randomUUID()` is allowed. Under the strategies that repeat executions the report of the check says that the result
+  assumes that the values of random UUIDs do not matter.
+
+**Not noticed:** random numbers that a library draws from a generator of its own, such as Kotlin's `Random`; a seed that
+differs in each execution, such as `new Random(System.nanoTime())`; `System.identityHashCode` and the hash code of an object
+whose class does not define one; and a generator that lives on from one execution to the next, for example in an enum.
+
+## Objects of the JDK that threads share
+
+A call to a JDK object that JMC does not replace is no event, for example `add` of an `ArrayList`, `put` of a
+`HashMap` or a `Hashtable`, `append` of a `StringBuffer`, `nextInt` of a `Random`, or `System.setProperty`. JMC does not
+know that two such calls of different threads depend on each other:
+
+- `trust`, the estimators built on it and `jmt` can miss executions. If two threads call `add` on one `ArrayList`, `trust` and
+  `jmt` explore one order of the two calls and say "completed". `trust` explores both orders if the threads hold a common
+  lock or `synchronized` around the calls. `must` and `mp-state` see no such call either; see "Memory" in
+  [must-api.md](must-api.md).
+- `random`, `pct` and `fair-pct` see the orders that come from their switches between threads at other events. Inside such a
+  call they switch only if it runs code of the program, such as an `equals`. So no strategy finds an error that needs two
+  threads inside such calls at the same time, such as an element that is lost when two threads call `add` on one
+  `ArrayList`; the check passes, without a note. If the object has a monitor of its own, as a
+  `Hashtable` has, the check can hang then.
+
+So protect such an object with a lock that JMC models, or use a class that it replaces.
 
 ## Instrumented code outside a check
 
