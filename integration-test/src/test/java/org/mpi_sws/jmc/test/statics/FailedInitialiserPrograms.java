@@ -971,8 +971,8 @@ abstract class FailedInitialiserPrograms {
     }
 
     /**
-     * Holds back a thread of execution 1 until a later execution lets it go on, and has it then
-     * use a class. The agent leaves it as it is: it reports no event, which would end the thread,
+     * Holds back a thread of execution 1 until a later execution, the test or the time lets it go
+     * on, and has it then use a class. The agent leaves it as it is: it reports no event, which would end the thread,
      * and its waits are those of the JDK.
      */
     @JmcIgnoreInstrumentation
@@ -984,6 +984,11 @@ abstract class FailedInitialiserPrograms {
 
         LeftBehind(Runnable use) {
             this.use = use;
+        }
+
+        /** Whether {@link #isFirst} was not called yet. */
+        boolean isNew() {
+            return !started;
         }
 
         /** Whether this is the first call. */
@@ -1003,6 +1008,22 @@ abstract class FailedInitialiserPrograms {
             }
         }
 
+        /** Lets the thread go on in two seconds, longer than the end of an execution waits for it. */
+        void finishLater() {
+            Thread later =
+                    new Thread(
+                            () -> {
+                                try {
+                                    Thread.sleep(2000);
+                                } catch (InterruptedException e) {
+                                    throw new IllegalStateException(e);
+                                }
+                                goOn.countDown();
+                            });
+            later.setDaemon(true);
+            later.start();
+        }
+
         /** Lets the thread go on and waits until it has used the class. */
         void finish() {
             goOn.countDown();
@@ -1020,7 +1041,7 @@ abstract class FailedInitialiserPrograms {
         }
     }
 
-    /** Is used first by a thread that an earlier execution of the same check left behind. */
+    /** Would be used first by a thread that an earlier execution of the same check left behind. */
     static final class UsedBySameCheck {
         static int value = Integer.parseInt("1");
 
@@ -1029,11 +1050,29 @@ abstract class FailedInitialiserPrograms {
         static void use() {}
     }
 
-    /** Is used first by a thread that an earlier check left behind. */
+    /** Would be used first by a thread that an earlier check left behind. */
     static final class UsedByEarlierCheck {
         static int value = Integer.parseInt("1");
 
         private UsedByEarlierCheck() {}
+
+        static void use() {}
+    }
+
+    /** Is used first by such a thread while execution 2 waits for it. */
+    static final class UsedDuringTheWait {
+        static int value = Integer.parseInt("1");
+
+        private UsedDuringTheWait() {}
+
+        static void use() {}
+    }
+
+    /** Is used first by a thread of an earlier check while the next check waits for it. */
+    static final class UsedDuringTheWaitOfACheck {
+        static int value = Integer.parseInt("1");
+
+        private UsedDuringTheWaitOfACheck() {}
 
         static void use() {}
     }
