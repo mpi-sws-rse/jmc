@@ -107,7 +107,7 @@ tasks.test {
     val referenceAgent = providers.environmentVariable("JMC_STATICINIT_REF_AGENT_JAR")
     inputs.property("referenceAgent", referenceAgent.orElse(""))
     if (referenceAgent.isPresent) {
-        inputs.file(referenceAgent.get()).withPropertyName("referenceAgentJar").optional()
+        inputs.files(referenceAgent.get()).withPropertyName("referenceAgentJar")
     }
 }
 
