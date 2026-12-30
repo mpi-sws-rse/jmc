@@ -378,8 +378,8 @@ and a method that is too large for the added code. A class with a finalizer has 
 an array that a library uses, for example in `InputStream.read`, about an enum with `readValues=true`, or with the
 instrumentation level `sync_points_only`; and of one array only the last 256 separate ranges of accesses are compared. Two threads
 whose order comes only from `Thread.isAlive()`, from `getState()`, or from a lock that is taken in code that JMC does not
-see get the limit although they do not race. Looking for this takes about a microsecond for each access. `pct` switches threads at a few places only, so it needs more executions to show
-the race.
+see get the limit although they do not race. `pct` switches threads at a few places only, so it needs more executions to show
+the race. The search for such elements takes about a microsecond for each access.
 
 To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option
 gives `random` more places to switch threads, so it can need many more executions to find other bugs; `pct` suffers less.

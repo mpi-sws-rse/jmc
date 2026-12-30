@@ -11,11 +11,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
-import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -417,6 +417,13 @@ class SharedArrayLimitTest {
         assertTrue(limits.stream().allMatch(limit -> limit.matches(text)), limits.toString());
     }
 
+    /** The use of a condition has a limit of its own. */
+    @Test
+    void notSharedWithACondition() throws Exception {
+        List<String> limits = limits("random", () -> program("condition"));
+        assertTrue(limits.stream().noneMatch(limit -> limit.contains("array")), limits.toString());
+    }
+
     /** JMC does not see what the call does with the elements, so it names the place. */
     @Test
     void aCopyInAnEnum() throws Exception {
@@ -431,7 +438,7 @@ class SharedArrayLimitTest {
     @ValueSource(
             strings = {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
-                "lock", "wait and notify", "condition", "volatile", "atomic", "pool",
+                "lock", "wait and notify", "volatile", "atomic", "pool",
                 "halves", "even and odd", "clean-up", "terminated pool", "enum, one thread",
                 "failed store", "many arrays", "neighbours"
             })
