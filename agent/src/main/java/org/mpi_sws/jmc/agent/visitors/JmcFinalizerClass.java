@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.agent.visitors;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.LdcInsnNode;
@@ -12,8 +13,8 @@ import org.objectweb.asm.tree.MethodNode;
 /**
  * Lets the methods of a class with a finalizer tell the runtime that they run: the agent leaves such a
  * class as it is, so that JMC sees no field that they use and no lock that they take. The finalizer itself
- * tells nothing, since the garbage collector decides whether it runs, and neither does the static
- * initializer.
+ * tells nothing, since the garbage collector decides whether it runs, and neither do the static
+ * initializer and a constructor that only calls that of the superclass.
  */
 final class JmcFinalizerClass {
 
@@ -31,7 +32,8 @@ final class JmcFinalizerClass {
         for (MethodNode method : node.methods) {
             if (method.instructions.size() == 0
                     || method.name.equals("<clinit>")
-                    || method.name.equals("finalize") && method.desc.equals("()V")) {
+                    || method.name.equals("finalize") && method.desc.equals("()V")
+                    || isEmptyConstructor(method)) {
                 continue;
             }
             InsnList note = new InsnList();
@@ -48,5 +50,21 @@ final class JmcFinalizerClass {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
         node.accept(writer);
         return writer.toByteArray();
+    }
+
+    private static boolean isEmptyConstructor(MethodNode method) {
+        if (!method.name.equals("<init>")) {
+            return false;
+        }
+        int calls = 0;
+        for (AbstractInsnNode instruction : method.instructions) {
+            int opcode = instruction.getOpcode();
+            if (opcode == Opcodes.INVOKESPECIAL) {
+                calls++;
+            } else if (opcode >= 0 && opcode != Opcodes.ALOAD && opcode != Opcodes.RETURN) {
+                return false;
+            }
+        }
+        return calls == 1;
     }
 }

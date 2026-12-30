@@ -61,6 +61,13 @@ public final class JmcArrays {
         needed = false;
     }
 
+    /** Notes that the check is incomplete if its strategy claims every order of the accesses to shared memory. */
+    static void noteIfNeeded(String reason) {
+        if (needed) {
+            JmcRuntime.noteIncomplete(reason);
+        }
+    }
+
     /** Whether the access is no event; then the check says what it has missed. */
     static boolean isPlain() {
         if (tracked) {

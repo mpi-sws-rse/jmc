@@ -2,15 +2,21 @@ package org.mpi_sws.jmc.test.unmodelled;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
+import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
-/** The agent leaves a class with a finalizer as it is: a check that uses one is not complete. */
+/** The agent leaves a class with a finalizer as it is: the result of a check that uses one says so. */
 public class FinalizerClassTest {
 
     /** A counter without a lock. */
@@ -51,28 +57,38 @@ public class FinalizerClassTest {
         }
     }
 
-    private static String incomplete(String strategy, JmcFunctionalTestTarget.Target program) throws JmcCheckerException {
+    private static JmcModelCheckerReport check(String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
         JmcCheckerConfiguration config =
                 new JmcCheckerConfiguration.Builder().strategyType(strategy).numIterations(100).seed(1L).build();
-        return new JmcModelChecker(config).check(new JmcFunctionalTestTarget("finalizer", program)).getIncomplete();
+        return new JmcModelChecker(config).check(new JmcFunctionalTestTarget("finalizer", program));
+    }
+
+    private static void says(boolean used, String strategy, JmcFunctionalTestTarget.Target program)
+            throws JmcCheckerException {
+        JmcModelCheckerReport report = check(strategy, program);
+        assertEquals(used, report.getLimits().contains(REASON), report.getLimits().toString());
+        assertEquals(used && strategy.equals("trust") ? REASON : null, report.getIncomplete());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
-    void aCheckThatUsesTheClassIsIncomplete(String strategy) throws JmcCheckerException {
-        assertEquals(REASON, incomplete(strategy, () -> twice(new WithFinalizer()::add)));
+    void theResultNamesTheClass(String strategy) throws JmcCheckerException {
+        says(true, strategy, () -> twice(new WithFinalizer()::add));
         WithFinalizer before = new WithFinalizer();
-        assertEquals(REASON, incomplete(strategy, () -> twice(before::add)));
+        says(true, strategy, () -> twice(before::add));
+        // Its constructor does nothing.
+        says(false, strategy, WithFinalizer::new);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void withoutTheClassNothingIsSaid(String strategy) throws JmcCheckerException {
-        assertEquals(null, incomplete(strategy, () -> twice(() -> {})));
+        says(false, strategy, () -> twice(() -> {}));
         assertThrows(
                 JmcCheckerException.class,
                 () ->
-                        incomplete(
+                        check(
                                 strategy,
                                 () -> {
                                     Counter counter = new Counter();
@@ -81,5 +97,50 @@ public class FinalizerClassTest {
                                         throw new AssertionError("a lost update");
                                     }
                                 }));
+    }
+
+    /** An object of an earlier time is finalized while a check runs that does not use its class. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void theFinalizerOfAnOldObjectIsNoReason(String strategy) throws JmcCheckerException {
+        Collector.CLOSED.set(0);
+        for (int i = 0; i < 100; i++) {
+            new Closing();
+        }
+        JmcModelCheckerReport report = check(strategy, () -> twice(Collector::collect));
+        assertTrue(Collector.CLOSED.get() >= 50, "too few finalizers have run");
+        assertEquals(List.of(), report.getLimits());
+        assertEquals(null, report.getIncomplete());
+    }
+
+    /** Closes itself, as streams do. */
+    static class Closing {
+        void close() {
+            Collector.closed();
+        }
+
+        @SuppressWarnings({"checkstyle:NoFinalizer", "deprecation", "removal"})
+        @Override
+        protected void finalize() {
+            close();
+        }
+    }
+
+    /** Lets the JVM collect the objects. */
+    @JmcIgnoreInstrumentation
+    static final class Collector {
+        private static final AtomicInteger CLOSED = new AtomicInteger();
+
+        static void closed() {
+            CLOSED.incrementAndGet();
+        }
+
+        /** Waits until 50 objects are closed, at most 10 seconds. */
+        static void collect() {
+            for (int i = 0; CLOSED.get() < 50 && i < 100; i++) {
+                System.gc();
+                LockSupport.parkNanos(100_000_000);
+            }
+        }
     }
 }
