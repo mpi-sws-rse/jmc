@@ -125,9 +125,10 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
-- When an execution ends, JMC stops the threads that still wait. A check can hang then, without a result, if the
-  clean-up code (`finally`, `catch`) of such a thread joins a thread that was started earlier and has not ended. This
-  holds for `jmt` too. Let clean-up code join no thread that can wait for ever.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
+  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
+  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
+  wait for no thread or task that can wait for ever.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
@@ -284,9 +285,9 @@ Both answers hold only under premises.
   limits the whole run: one with k iterations can take about k times the limit of an iteration. `withTotal` sets a limit for
   the whole run. When a limit passes, the answer is UNKNOWN(TIME). JMC promises an end after a phase stops making progress,
   not a length of the run.
-- **A nearly full heap.** If JMC stops the check because the heap is nearly full, an obligation answers INTERNAL_ERROR with
-  "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with "missing: exhausted, processes". Neither names the
-  heap; the warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
+- **A nearly full heap.** If JMC stops the check because the heap is nearly full, an obligation answers INTERNAL_ERROR
+  with "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with a text that begins "missing: exhausted".
+  Neither names the heap; the warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
 - **One cutoff run in a JVM.** A second one is refused, also after the first has ended, and so is one after another
   check. If two threads start one at once, only one runs, and it can answer UNKNOWN because of the other's attempt.
   Start each in a JVM of its own.
