@@ -17,8 +17,10 @@ import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
+import org.mpi_sws.jmc.runtime.scheduling.Scheduler;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -205,12 +207,14 @@ class PlainCallTest {
             }
         }
 
+        /** Asks the scheduler: {@code JmcRuntime.currentTask()} does not say it to a thread that runs no task. */
         private static boolean hasTask() {
             try {
-                JmcRuntime.currentTask();
-                return true;
-            } catch (RuntimeException e) {
-                return false;
+                Field scheduler = JmcRuntime.class.getDeclaredField("scheduler");
+                scheduler.setAccessible(true);
+                return ((Scheduler) scheduler.get(null)).currentTask() != null;
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
             }
         }
 
@@ -316,15 +320,15 @@ class PlainCallTest {
 
     /**
      * Known limit: methods of the runtime itself raise no event, and (B) excludes them. The run is SAFE if the call
-     * changed nothing that the run sees: the state of a running process is set again at its next request, a task id is
-     * only used up, and a process that waits cannot be paused again. A yield or a join in a scheduling step asks for a
-     * further step. If the process has made its next request before that step, the run does not see it either.
+     * changed nothing that the run sees: the state of a running process is set again at its next request, and a process
+     * that waits cannot be paused again. A join in a scheduling step asks for a further step. If the process has made
+     * its next request before that step, the run does not see it either. JMC refuses a new task and a yield of a thread
+     * that it does not control.
      */
     @Test
     void knownLimit_rawMethods() throws Exception {
-        List<String> safe = List.of("inside/rawTerminate", "inside/rawAddNewTask", "step/rawPause",
-                "step/rawYieldOfTask", "step/rawAddNewTask");
-        List<String> either = List.of("step/rawYield", "step/rawJoin");
+        List<String> safe = List.of("inside/rawTerminate", "step/rawPause", "step/rawYieldOfTask");
+        List<String> either = List.of("step/rawJoin");
         for (String place : List.of("inside", "step")) {
             for (String name : RAW.keySet()) {
                 String c = place + "/" + name;

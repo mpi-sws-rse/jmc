@@ -344,14 +344,25 @@ class S1StoppedConditionTest {
         }
     }
 
-    /** The premise in the modes in which the record of the checker ignores a task that was told to stop. */
+    /** The premise in the modes in which the record of the checker ignores a task that JMC has stopped. */
     @Test
-    void checks_afterAnAssumeOrADeadlock_succeed() throws Exception {
+    void checks_afterADeadlock_succeed() throws Exception {
         for (String strategy : List.of("random", "pct", "trust")) {
-            for (String name : List.of("stopped", "deadlock")) {
-                assertEquals(RESULT + "OK; asked true, answered 0", run(strategy, name),
-                        strategy + " " + name);
-            }
+            assertEquals(RESULT + "OK; asked true, answered 0", run(strategy, "deadlock"), strategy);
+        }
+    }
+
+    /**
+     * JMC's rule: after a failed {@code JmcAssume} of its own the clean-up of a task belongs to the execution, since
+     * the other tasks go on and can see what it does. So the condition is refused there.
+     */
+    @Test
+    void checks_afterAnAssume_refuseTheCondition() throws Exception {
+        for (String strategy : List.of("random", "pct", "trust")) {
+            String line = run(strategy, "stopped");
+            assertTrue(line.startsWith(RESULT + "FAILED, names the condition true: ")
+                    && line.endsWith("; asked true, answered 0"), line);
+            assertEquals(RESULT + "OK; asked false, answered 0", run(strategy, "stopped-silent"));
         }
     }
 

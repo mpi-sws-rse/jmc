@@ -93,9 +93,10 @@ class S1TermTextTest {
                 });
                 assertTrue(text.contains("MP_SEND_EVENT is not supported by"), strategy + ": " + text);
                 assertTrue(text.length() < 2_000, "the length: " + text.length());
-                String line = "params=DEFAULT, Tid(2), ASYN, Holder[term=" + term.brief() + "]}";
+                // JMC calls no toString of the program for this text: an object is given by its class and identity.
+                String line = ".*params=DEFAULT, \\S+[.]Tid@\\w+, ASYN, \\S+[$]Holder@\\w+}.*";
                 List<String> events = logged.stream().filter(l -> l.startsWith("Failed to update event")).toList();
-                assertTrue(!events.isEmpty() && events.stream().allMatch(l -> l.contains(line)), () -> strategy + ": "
+                assertTrue(!events.isEmpty() && events.stream().allMatch(l -> l.matches(line)), () -> strategy + ": "
                         + events.stream().map(l -> l.substring(0, Math.min(l.length(), 400))).toList());
                 logged.clear();
             }

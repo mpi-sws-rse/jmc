@@ -561,9 +561,8 @@ class S1RefusalTest {
     }
 
     /**
-     * The older API in a guard: the run ends with an error that names the type. On the scheduler's thread, which
-     * evaluates the guard if the receiver waits already, that API finds no current task and raises no event: then the
-     * error says so.
+     * The older API in a guard: the run ends with an error. No task is current in a guard, whichever thread
+     * evaluates it, so the API raises no event, and the error says so.
      */
     @Test
     void symEvent_inAGuard_isNeverAccepted() {
@@ -580,8 +579,7 @@ class S1RefusalTest {
             }));
             assertFalse(r.before.isEmpty(), "the guard was not evaluated: " + r.text());
             assertNotNull(r.thrown, "accepted: " + r.text());
-            String named = receiverFirst ? "No current task" : "the legacy symbolic event SYMBOLIC_EVENT";
-            assertTrue(chain(r.thrown).contains(named), "not named: " + r.text());
+            assertTrue(chain(r.thrown).contains("No current task"), "not named: " + r.text());
         }
     }
 

@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 
@@ -87,6 +88,10 @@ class PlainThreadTest {
                     Verdict v = switch (args[0]) {
                         case "engineThread" -> engineThread(options, true);
                         case "engineThreadNotNamed" -> engineThread(options, false);
+                        case "tearDown/ND_EVENT", "tearDown/START_EVENT", "tearDown/WRITE_EVENT",
+                                "lastLook/ND_EVENT", "lastLook/START_EVENT", "lastLook/WRITE_EVENT" ->
+                                lateEvent(options, args[0].startsWith("tearDown"),
+                                        args[0].substring(args[0].indexOf('/') + 1));
                         default -> CutoffRun.run(program(args[0]), options).verdict();
                     };
                     verdictGiven.countDown();
@@ -120,6 +125,50 @@ class PlainThreadTest {
                         t.start();
                     }
                     super.initIteration(number, report);
+                }
+            }).verdict();
+        }
+
+        /**
+         * A thread that lived before the run gives one event: while the engine is torn down, or when the checker has
+         * ended and only the last look of the run is left. The run goes on only when the thread has ended.
+         */
+        private static Verdict lateEvent(CutoffRun.Options options, boolean atTheTearDown, String type) {
+            CountDownLatch asked = new CountDownLatch(1);
+            CompletableFuture<String> answer = new CompletableFuture<>();
+            Thread old = start(() -> {
+                try {
+                    asked.await();
+                } catch (InterruptedException e) {
+                    return;
+                }
+                answer.complete(event(JmcRuntimeEvent.Type.valueOf(type)));
+            });
+            Runnable giveTheEvent = () -> {
+                asked.countDown();
+                try {
+                    old.join();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                // Only now: the result of the child names the event only if it came before the verdict.
+                afterwards = answer;
+            };
+            if (!atTheTearDown) {
+                CutoffRun.beforeTheLastLook = () -> {
+                    if (JmcRefusal.inACheck()) {
+                        throw new IllegalStateException("the checker still records refusals");
+                    }
+                    giveTheEvent.run();
+                };
+            }
+            return CutoffRun.run(oneChoice(() -> { }), options, control -> new MustStrategy(control) {
+                @Override
+                public void teardown(JmcModelCheckerReport report) {
+                    if (atTheTearDown) {
+                        giveTheEvent.run();
+                    }
+                    super.teardown(report);
                 }
             }).verdict();
         }
@@ -244,6 +293,17 @@ class PlainThreadTest {
         }
     }
 
+    /** Gives an event to the runtime directly; the text of what it threw. */
+    private static String event(JmcRuntimeEvent.Type type) {
+        try {
+            JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(type).taskId(2L).param("optionCount", 2)
+                    .param("startedBy", 1L).build());
+            return "returned";
+        } catch (Throwable t) {
+            return t.getMessage();
+        }
+    }
+
     /** Threads that lived before the run, those of the JVM, and one that the engine names. */
     @Test
     void otherThreads_areNotRefused() throws Exception {
@@ -288,10 +348,34 @@ class PlainThreadTest {
         }
     }
 
-    /** A call in the run by a thread that lived before it. */
+    /** A call in the run by a thread that lived before it. JMC refuses the event itself, and tells the run. */
     @Test
     void callByAnOlderThread_isRefused() throws Exception {
-        expect("poolCallsInTheRun", "UNKNOWN CALLER ND_EVENT of task 2");
+        expect("poolCallsInTheRun", "UNKNOWN CALLER a call of JMC by a thread that is no process");
+    }
+
+    /**
+     * An event of a thread that lived before the run, after the last iteration and before the verdict. JMC's runtime
+     * refuses it or drops it, so the engine sees none; the run must be told all the same.
+     */
+    @Test
+    void eventOfAnOlderThreadAtTheTearDown_isNeverSafe() throws Exception {
+        for (String type : new String[] {"ND_EVENT", "START_EVENT", "WRITE_EVENT"}) {
+            String line = run("tearDown/" + type);
+            assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ") && line.contains(", then "), type + ": " + line);
+        }
+    }
+
+    /**
+     * The same after the checker has ended, just before the latch is read for the last time. JMC records no refusal any
+     * more, so only the run can tell.
+     */
+    @Test
+    void eventOfAnOlderThreadBeforeTheLastLook_isNeverSafe() throws Exception {
+        for (String type : new String[] {"ND_EVENT", "START_EVENT", "WRITE_EVENT"}) {
+            String line = run("lastLook/" + type);
+            assertTrue(line.startsWith(RESULT + "UNKNOWN CALLER ") && line.contains(", then "), type + ": " + line);
+        }
     }
 
     /** Known limit: a thread that starts and ends within an iteration and does not call JMC is not seen. */
@@ -300,9 +384,13 @@ class PlainThreadTest {
         expect("endsEarly", "SAFE");
     }
 
-    /** Known limit: the verdict is given; the call fails and changes nothing. The thread lived before the run. */
+    /**
+     * Known limit: the verdict is given; the call fails and changes nothing. The thread lived before the run. JMC
+     * refuses the call as code outside a check.
+     */
     @Test
     void knownLimit_callAfterTheVerdict() throws Exception {
-        expect("poolCallsAfterTheVerdict", "SAFE, then the cutoff run is over");
+        expect("poolCallsAfterTheVerdict", "SAFE, then not supported outside a check: the operation of a ND_EVENT"
+                + " in instrumented code");
     }
 }

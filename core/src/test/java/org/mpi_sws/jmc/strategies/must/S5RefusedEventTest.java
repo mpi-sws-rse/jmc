@@ -202,11 +202,9 @@ class S5RefusedEventTest {
     }
 
     /**
-     * RED ON PURPOSE until JMC records a call that is made without a current task as a failure of the check.
-     *
-     * <p>A guard must not call JMC. If it does and catches the exception, that is still to be reported. A scheduling
+     * A guard must not call JMC. If it does and catches the exception, that is still to be reported. A scheduling
      * step evaluates the guard; no task is current then, so each of the five calls throws "No current task" before it
-     * gives an event, and nothing is recorded.
+     * gives an event, and JMC records that as a failure of the check.
      */
     @Test
     void re5_caughtInAGuard_check() {
@@ -290,7 +288,10 @@ class S5RefusedEventTest {
         assertEquals(List.of(), wrong);
     }
 
-    /** JMC's rule: what a stopped process asks for is no part of an execution. */
+    /**
+     * JMC's rule: {@code MpProcess.assume(false)} stops the process for ever, and what it asks for in its clean-up
+     * is no part of an execution. {@code JmcAssume} differs.
+     */
     @Test
     void re3_stoppedProcess_check() {
         for (String solver : List.of("off", "z3")) {
@@ -298,6 +299,91 @@ class S5RefusedEventTest {
             String random = check(solver, "stopped", "random", "return");
             System.out.println("S5 EVENT stopped " + solver + ": " + none + " | " + random);
             assertEquals(none, random);
+        }
+    }
+
+    /** Runs a check in which a clean-up sets the flag, for re8 and re9. */
+    private static String cleanUp(boolean[] ran, int maxEvents, Runnable main) {
+        MustStrategy s = new MustStrategy(1L, REPORT);
+        String result = "no error";
+        try {
+            new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("must").strategyConstructor(c -> s)
+                    .numIterations(50).maxEvents(maxEvents).seed(1L).reportPath(REPORT).build())
+                    .check(new JmcFunctionalTestTarget("cleans", () -> MpProcess.runMain(main)));
+        } catch (Throwable t) {
+            result = S1RefusalTest.chain(t);
+        }
+        assertTrue(ran[0], "the clean-up was not run");
+        return result + " complete=" + s.distinctCompleteGraphs() + " blocked=" + s.distinctBlockedGraphs()
+                + " exhausted=" + s.exhausted();
+    }
+
+    private static Runnable cleaning(boolean[] ran, boolean asks, Runnable body) {
+        return () -> {
+            try {
+                body.run();
+            } finally {
+                ran[0] = true;
+                if (asks) {
+                    event("random");
+                }
+            }
+        };
+    }
+
+    private static void waits() {
+        Channel.recv(CommunicationModel.P2P);
+    }
+
+    /**
+     * JMC's rule: a process that JMC itself has stopped, here at a receive for which nobody sends, may ask for a
+     * random number in its clean-up.
+     */
+    @Test
+    void re8_stoppedByJmc_check() {
+        List<String> wrong = new ArrayList<>();
+        for (boolean daemon : new boolean[] {true, false}) {
+            String[] results = new String[2];
+            for (int asks = 0; asks <= 1; asks++) {
+                boolean[] ran = new boolean[1];
+                Runnable p = cleaning(ran, asks == 1, S5RefusedEventTest::waits);
+                results[asks] = cleanUp(ran, 10_000, () -> {
+                    if (daemon) {
+                        MpProcess.spawnDaemon(p);
+                    } else {
+                        MpProcess.spawn("p", p).await();
+                    }
+                });
+            }
+            System.out.println("S5 EVENT stopped by JMC, daemon " + daemon + ": " + String.join(" | ", results));
+            assertTrue(results[0].startsWith("no error"), results[0]);
+            if (!results[0].equals(results[1])) {
+                wrong.add("daemon " + daemon + ": " + results[1] + " instead of " + results[0]);
+            }
+        }
+        assertEquals(List.of(), wrong);
+    }
+
+    /** JMC's rule: once the execution has ended, no request of a clean-up is refused or replaces the reason. */
+    @Test
+    void re9_afterTheExecution_check() {
+        for (boolean asks : new boolean[] {false, true}) {
+            boolean[] ran = new boolean[1];
+            String failed = cleanUp(ran, 10_000, () -> {
+                MpProcess.Handle p = MpProcess.spawn("waits", cleaning(ran, asks, S5RefusedEventTest::waits));
+                MpProcess.spawn("fails", () -> JmcAssert.check(false, "s5 assertion")).await();
+                p.await();
+            });
+            System.out.println("S5 EVENT after a failure, asks " + asks + ": " + failed);
+            assertTrue(failed.contains("s5 assertion") && !failed.contains("RANDOM_VALUE"), failed);
+            boolean[] ranToo = new boolean[1];
+            String bound = cleanUp(ranToo, 60, () -> MpProcess.spawn("runs", cleaning(ranToo, asks, () -> {
+                while (true) {
+                    Channel.tryRecv(CommunicationModel.P2P);
+                }
+            })).await());
+            System.out.println("S5 EVENT after the bound, asks " + asks + ": " + bound);
+            assertTrue(bound.contains("more than 60 events") && !bound.contains("RANDOM_VALUE"), bound);
         }
     }
 

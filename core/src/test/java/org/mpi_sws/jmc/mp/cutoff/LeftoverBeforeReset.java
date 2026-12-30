@@ -92,11 +92,15 @@ final class LeftoverBeforeReset extends AbstractFilter {
 
     private void deliver() {
         helper = Thread.currentThread();
+        // As the thread of a process does: JMC takes no event of a thread that carries no generation.
+        long carried = Generation.carry(Generation.current());
         try {
             JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder().type(JmcRuntimeEvent.Type.ND_EVENT).taskId(99L)
                     .param("optionCount", 2).build());
         } catch (GivenUp e) {
             // expected; noted before the throw, since the run may end at once after it
+        } finally {
+            Generation.restore(carried);
         }
     }
 

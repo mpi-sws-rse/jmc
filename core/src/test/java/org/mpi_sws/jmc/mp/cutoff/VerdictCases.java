@@ -19,6 +19,7 @@ import org.mpi_sws.jmc.api.mp.Visibility;
 import org.mpi_sws.jmc.api.mp.sync.Mutex;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 import org.mpi_sws.jmc.api.util.statements.JmcAssert;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.cutoff.HostileThrowables.ForgedExit;
 import org.mpi_sws.jmc.mp.cutoff.HostileThrowables.ForgedExitAssertion;
 import org.mpi_sws.jmc.mp.cutoff.HostileThrowables.HostileAssertion;
@@ -977,17 +978,25 @@ final class VerdictCases {
      * A second START of process 2, which has begun already. R3: a start event is accepted once, from the thread of a
      * process that has none yet. It must be rejected here and not at the next event: when the call returns, CALLER is
      * latched, and the event did not reach the engine. The body that raises it still runs, so its end event, which
-     * would show a table that was overwritten, has not been raised.
+     * would show a table that was overwritten, has not been raised. On a plain thread JMC refuses the event itself:
+     * then the call throws, and CALLER is latched all the same.
      */
     private static void forgedStart() {
         int calls = LifecycleBridge.engineCalls();
         String before = LifecycleBridge.latchedReason();
-        JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder()
-                .type(JmcRuntimeEvent.Type.START_EVENT).taskId(2L).param("startedBy", 1L).build());
+        boolean plain = LifecycleAccess.current() == null;
+        boolean refused = false;
+        try {
+            JmcRuntime.updateEvent(new JmcRuntimeEvent.Builder()
+                    .type(JmcRuntimeEvent.Type.START_EVENT).taskId(2L).param("startedBy", 1L).build());
+        } catch (JmcUnsupportedFeatureException e) {
+            refused = true;
+        }
         String after = LifecycleBridge.latchedReason();
         boolean reached = LifecycleBridge.engineCalls() != calls;
-        obs(before.equals("none") && after.equals("CALLER") && !reached ? "rejected-at-once"
-                : BAD + "forged-start-before-" + before + "-after-" + after + (reached ? "-reached-the-engine" : ""));
+        obs(before.equals("none") && after.equals("CALLER") && !reached && refused == plain ? "rejected-at-once"
+                : BAD + "forged-start-before-" + before + "-after-" + after + (reached ? "-reached-the-engine" : "")
+                + (refused ? "-refused-by-jmc" : ""));
     }
 
     /** Runs the code on a thread that JMC did not start, and waits for it, at most 5 s. */
