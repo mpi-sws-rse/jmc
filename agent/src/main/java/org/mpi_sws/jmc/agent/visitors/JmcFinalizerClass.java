@@ -11,8 +11,8 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /**
- * Lets the methods of a class with a finalizer tell the runtime that they run: the agent leaves such a
- * class as it is, so that JMC sees no field that they use and no lock that they take. The finalizer itself
+ * Lets the methods of a class with a finalizer tell the runtime that they run: the agent makes no
+ * events in such a class, so that JMC sees no field that they use and no lock that they take. The finalizer itself
  * tells nothing, since the garbage collector decides whether it runs, and neither do the static
  * initializer and a constructor that only calls that of the superclass.
  */

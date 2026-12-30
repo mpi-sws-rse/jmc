@@ -16,7 +16,7 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 
-/** The agent leaves a class with a finalizer as it is: the result of a check that uses one says so. */
+/** The agent makes no events in a class with a finalizer: the result of a check that uses one says so. */
 public class FinalizerClassTest {
 
     /** A counter without a lock. */
@@ -97,6 +97,35 @@ public class FinalizerClassTest {
                                         throw new AssertionError("a lost update");
                                     }
                                 }));
+    }
+
+    /** An enum with a field that can change. */
+    enum Level {
+        ONE;
+
+        int n;
+    }
+
+    /** Has a finalizer and reads the field of the enum. */
+    static class ReadsLevel {
+        int read() {
+            return Level.ONE.n;
+        }
+
+        @SuppressWarnings({"checkstyle:NoFinalizer", "deprecation", "removal"})
+        @Override
+        protected void finalize() {}
+    }
+
+    /** The class gets both kinds of calls. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void stateOfAnEnumIsRefusedInTheClassToo(String strategy) {
+        JmcCheckerException e =
+                assertThrows(JmcCheckerException.class, () -> check(strategy, () -> new ReadsLevel().read()));
+        assertTrue(
+                e.getMessage().contains("enum " + Level.class.getName() + " has the field n that can change"),
+                e.getMessage());
     }
 
     /** An object of an earlier time is finalized while a check runs that does not use its class. */

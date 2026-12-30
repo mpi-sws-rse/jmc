@@ -323,7 +323,7 @@ such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can
   seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
   initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
   agent instrument the library.
-- An enum or a class with a finalizer uses an array: the agent does not change such classes.
+- An enum or a class with a finalizer uses an array: the agent makes no events in such classes.
 - A method is too large for the added code.
 
 JMC knows what these methods do with the elements, so they are no such reason: `clone` of an array, `System.arraycopy`,
