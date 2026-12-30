@@ -20,7 +20,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -120,6 +122,20 @@ class JmcEnumStateTest {
                     + any.hashCode()
                     + units.length
                     + price.intValue();
+        }
+    }
+
+    /** Has final fields of types for concurrency, and one for a task, which is judged as others. */
+    enum Concurrent {
+        ONE;
+
+        final AtomicInteger counter = new AtomicInteger(2);
+        final Thread thread = null;
+        final ThreadLocal<String> local = null;
+        final Callable<String> task = null;
+
+        int get() {
+            return thread == null && local == null && task == null ? counter.get() : 0;
         }
     }
 
@@ -248,7 +264,7 @@ class JmcEnumStateTest {
         return instruction instanceof MethodInsnNode call
                 && call.getOpcode() == Opcodes.INVOKESTATIC
                 && call.owner.equals("org/mpi_sws/jmc/runtime/JmcRefusal")
-                && (call.name.equals("enumStateUsed") || call.name.equals("enumStateRead"));
+                && call.name.startsWith("enumState");
     }
 
     private static boolean isCall(AbstractInsnNode instruction, String name, String descriptor) {
@@ -277,6 +293,15 @@ class JmcEnumStateTest {
         if (isCall(call, "enumStateUsed", "(Ljava/lang/String;Ljava/lang/String;)V")) {
             assertEquals(access.name, text(call.getPrevious()));
             return text(call.getPrevious().getPrevious()) + "." + access.name + ": " + BEFORE;
+        }
+        if (isCall(
+                call,
+                "enumStateOfType",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
+            AbstractInsnNode fieldType = call.getPrevious();
+            AbstractInsnNode name = fieldType.getPrevious();
+            assertEquals(access.name, text(name));
+            return text(name.getPrevious()) + "." + access.name + ": " + text(fieldType);
         }
         AbstractInsnNode copy = access.getNext();
         if (access.getOpcode() != Opcodes.GETFIELD || copy.getOpcode() != Opcodes.DUP) {
@@ -432,6 +457,24 @@ class JmcEnumStateTest {
                         of + ".units: " + AFTER,
                         of + ".price: " + AFTER),
                 reported(addCalls(classFile(Changeable.class))));
+    }
+
+    /** The type stands in the call, which comes before the read. The class verifies and gives 2. */
+    @Test
+    void finalFieldsOfTypesForConcurrency() throws Exception {
+        String of = "get get " + Concurrent.class.getName();
+        byte[] changed = addCalls(classFile(Concurrent.class));
+        assertEquals(
+                sorted(
+                        of + ".counter: java.util.concurrent.atomic.AtomicInteger",
+                        of + ".thread: java.lang.Thread",
+                        of + ".local: java.lang.ThreadLocal",
+                        of + ".task: " + AFTER),
+                reported(changed));
+        Files loader = new Files().with(internal(Concurrent.class), changed);
+        Class<?> type = Class.forName(Concurrent.class.getName(), true, loader);
+        assertSame(loader, type.getClassLoader());
+        assertEquals(2, call(type, type.getEnumConstants()[0], "get"));
     }
 
     /** The JVM verifies the class in every mode. One cell, 97 for "a" and 1 are 99. */

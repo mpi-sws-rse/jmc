@@ -12,6 +12,8 @@ import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.test.statics.EnumConstantStateTest.CalledFromOutside;
+import org.mpi_sws.jmc.uninstrumented.StepCaller;
 
 /**
  * Programs that use fields of enum constants. Each program has an enum of its own. In Java every
@@ -101,6 +103,52 @@ final class EnumConstantStatePrograms {
     /** Java gives 1. */
     static int counts() {
         return WithCounter.ONE.counter.incrementAndGet();
+    }
+
+    /** Has a final array of such counters. */
+    enum WithCounters {
+        ONE;
+
+        final AtomicInteger[] counters = {new AtomicInteger()};
+    }
+
+    /** Java gives 1. */
+    static int countsInArray() {
+        return WithCounters.ONE.counters[0].incrementAndGet();
+    }
+
+    /** Calls the methods of a constant. The agent leaves it as it is. */
+    @JmcIgnoreInstrumentation
+    static final class IgnoredCaller {
+        private IgnoredCaller() {}
+
+        static int next(CalledFromOutside constant) {
+            return constant.next();
+        }
+
+        static int nextInCell(CalledFromOutside constant) {
+            return constant.nextInCell();
+        }
+    }
+
+    /** Java gives 1. */
+    static int countsFromOutside() {
+        return StepCaller.next(CalledFromOutside.ONE);
+    }
+
+    /** Java gives 1. */
+    static int countsInCellFromOutside() {
+        return StepCaller.nextInCell(CalledFromOutside.ONE);
+    }
+
+    /** Java gives 1. */
+    static int countsFromIgnoredClass() {
+        return IgnoredCaller.next(CalledFromOutside.ONE);
+    }
+
+    /** Java gives 1. */
+    static int countsInCellFromIgnoredClass() {
+        return IgnoredCaller.nextInCell(CalledFromOutside.ONE);
     }
 
     /** As {@link WithCounter}, and uses the counter in its own method only. */

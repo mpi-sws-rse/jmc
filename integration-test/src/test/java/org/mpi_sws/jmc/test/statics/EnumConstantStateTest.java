@@ -39,6 +39,18 @@ public class EnumConstantStateTest {
         return "it holds an object of class " + className + ", which can change";
     }
 
+    /** The name of the class of a lambda, without the address that the JVM adds after a slash. */
+    private static String lambdaOf(Object lambda) {
+        String name = lambda.getClass().getName();
+        assertTrue(name.indexOf('/') > 0, name);
+        return name.substring(0, name.indexOf('/'));
+    }
+
+    /** The reason for a final field of a type for concurrency, whatever it holds. */
+    private static String ofType(String typeName) {
+        return "its type " + typeName + " can be changed";
+    }
+
     /** Asserts that a check is refused in its first execution, for the field of the enum. */
     private static void refused(
             String strategy, String type, String field, String why, Supplier<?> program) {
@@ -112,8 +124,7 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithCapture.class.getName(),
                 "function",
-                holds(
-                        EnumConstantStatePrograms.WithCapture.ADD.function.getClass().getName()),
+                holds(lambdaOf(EnumConstantStatePrograms.WithCapture.ADD.function)),
                 EnumConstantStatePrograms::callsCapturingFunction);
     }
 
@@ -125,8 +136,7 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithReferences.class.getName(),
                 "bound",
-                holds(
-                        EnumConstantStatePrograms.WithReferences.ONE.bound.getClass().getName()),
+                holds(lambdaOf(EnumConstantStatePrograms.WithReferences.ONE.bound)),
                 EnumConstantStatePrograms::callsBoundReference);
     }
 
@@ -145,7 +155,7 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithTable.class.getName(),
                 "table",
-                holds("[I"),
+                holds("int[]"),
                 EnumConstantStatePrograms::readsTable);
     }
 
@@ -157,7 +167,7 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithCell.class.getName(),
                 "cell",
-                holds("[I"),
+                holds("int[]"),
                 EnumConstantStatePrograms::countsInCell);
     }
 
@@ -288,7 +298,7 @@ public class EnumConstantStateTest {
                 EnumConstantStatePrograms::readsPair);
     }
 
-    /** The enum has the access itself, and finds the counter of the JDK. */
+    /** The enum has the access itself; the declared type decides. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void counterUsedInTheEnum(String strategy) {
@@ -296,25 +306,106 @@ public class EnumConstantStateTest {
                 strategy,
                 EnumConstantStatePrograms.WithOwnCounter.class.getName(),
                 "counter",
-                holds("java.util.concurrent.atomic.AtomicInteger"),
+                ofType("java.util.concurrent.atomic.AtomicInteger"),
                 EnumConstantStatePrograms::countsInOwnMethod);
     }
 
     /**
      * The program is instrumented and looks for a field of JMC's counter, which the enum does not
-     * have, so the read ends with a NoSuchFieldError and gives no object. That is no result about
-     * the program: the check still has to end as not supported and to name the field.
+     * have, so the read ends with a NoSuchFieldError. The refusal is recorded before the read.
      */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct", "trust"})
     void counterInAFinalField(String strategy) {
+        refused(
+                strategy,
+                EnumConstantStatePrograms.WithCounter.class.getName(),
+                "counter",
+                ofType("java.util.concurrent.atomic.AtomicInteger"),
+                EnumConstantStatePrograms::counts);
+    }
+
+    /**
+     * The same for an array of counters, whose type the agent replaces as well. A NoSuchFieldError
+     * would be no result about the program: the check has to be refused and to name the field.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "pct", "trust"})
+    void arrayOfCountersInAFinalField(String strategy) {
         String message =
-                refusalIn(1, strategy, List.of(), EnumConstantStatePrograms::counts);
+                refusalIn(1, strategy, List.of(), EnumConstantStatePrograms::countsInArray);
         String start =
                 "not supported: enum "
-                        + EnumConstantStatePrograms.WithCounter.class.getName()
-                        + " has the field counter that can change (";
+                        + EnumConstantStatePrograms.WithCounters.class.getName()
+                        + " has the field counters that can change (";
         assertTrue(message.startsWith(start), message);
+    }
+
+    /**
+     * Has state that only its own methods use. It is public for {@code StepCaller}, a class
+     * outside the instrumented packages.
+     */
+    public enum CalledFromOutside {
+        ONE;
+
+        private int n;
+        private final int[] cell = {0};
+
+        public int next() {
+            return ++n;
+        }
+
+        public int nextInCell() {
+            return ++cell[0];
+        }
+    }
+
+    /** Only a class outside the instrumented packages calls the method, which has the access. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void methodCalledFromOutsideThePackages(String strategy) {
+        refused(
+                strategy,
+                CalledFromOutside.class.getName(),
+                "n",
+                NOT_FINAL,
+                EnumConstantStatePrograms::countsFromOutside);
+    }
+
+    /** As before, for an array in a final field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void methodWithAFinalFieldCalledFromOutside(String strategy) {
+        refused(
+                strategy,
+                CalledFromOutside.class.getName(),
+                "cell",
+                holds("int[]"),
+                EnumConstantStatePrograms::countsInCellFromOutside);
+    }
+
+    /** Only a class that the agent leaves out by its annotation calls the method. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void methodCalledFromAnIgnoredClass(String strategy) {
+        refused(
+                strategy,
+                CalledFromOutside.class.getName(),
+                "n",
+                NOT_FINAL,
+                EnumConstantStatePrograms::countsFromIgnoredClass);
+    }
+
+    /** As before, for an array in a final field. */
+    @ParameterizedTest
+    @ValueSource(strings = {"random", "trust"})
+    void methodWithAFinalFieldCalledFromAnIgnoredClass(String strategy) {
+        refused(
+                strategy,
+                CalledFromOutside.class.getName(),
+                "cell",
+                holds("int[]"),
+                EnumConstantStatePrograms::countsInCellFromIgnoredClass);
     }
 
     /** An int, a String, an Integer and a constant without a field: as in Java. */

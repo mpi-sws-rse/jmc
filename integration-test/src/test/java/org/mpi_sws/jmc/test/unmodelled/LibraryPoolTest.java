@@ -114,8 +114,8 @@ public class LibraryPoolTest {
         assertEquals(
                 "not supported: enum "
                         + PoolOfConstant.class.getName()
-                        + " has the field pool that can change (it holds an object of class"
-                        + " java.util.concurrent.ThreadPoolExecutor, which can change): an enum"
+                        + " has the field pool that can change (its type"
+                        + " java.util.concurrent.ExecutorService can be changed): an enum"
                         + " constant is not created again in every execution, so a change in one"
                         + " execution is seen by the next",
                 e.getMessage());
