@@ -17,12 +17,14 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -72,6 +74,8 @@ import java.util.function.Predicate;
  *       first time this happens ({@link JmcModelCheckerReport#setBlockedIterations}), which is
  *       what {@code @JmcExpectExecutions} subtracts.</li>
  *   <li>{@code ND_EVENT}: a uniformly random index, as a {@link PrimitiveValue}.</li>
+ *   <li>{@code MP_CONSTRAINT_EVENT} and the symbolic events of {@code api.symbolic}: refused with a {@link
+ *       JmcUnsupportedEventException}; there are no symbolic values here.</li>
  * </ul>
  *
  * <p><b>After a block.</b> A blocked task counts as finished under JMC's conventions: whoever
@@ -204,6 +208,24 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      */
     private final Set<Long> awaitBlocked = new TreeSet<>();
 
+    /**
+     * The tasks that were stopped in this iteration: blocked by {@link #nextTask} when no task could run, or
+     * released from their await of such a task, or started by such a task. The runtime knows of a stop too
+     * ({@link JmcRuntime#isPastItsEnd()}), but answers only on the thread of the task; this set answers for
+     * another task, as for the one that awaits or was started.
+     * In the program a stopped task waits for ever where it was
+     * stopped. The code of it that still runs here (a {@code finally} block, a handler that caught the exception
+     * that stopped it, the code after an await that returned because the awaited process swallowed its stop)
+     * runs only so that the iteration can end, and is no part of any execution: an operation of the
+     * message-passing API that it calls has no effect and stops the task again, and its failure is no failure of
+     * the program.
+     *
+     * <p>A task that ended itself by {@code JmcAssume.assume(false)} is in neither today: it ends at once, while
+     * the other tasks can still run, and what its {@code finally} blocks send or choose keeps its effect.
+     * Emptied at the start of every iteration.
+     */
+    private final Set<Long> stopped = new TreeSet<>();
+
     /** Every task created in this iteration (main included), to refuse a send to a task that does not exist. */
     private final Set<Long> created = new TreeSet<>(Set.of(1L));
 
@@ -237,6 +259,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         super.initIteration(iteration, report);
         this.report = report;
         iterationBlocked = false;
+        stopped.clear();
         endedAtDeadlock = false;
         cutShort = false;
         if (iteration == 0) {
@@ -250,7 +273,9 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      * describes. A re-entrant event, one arriving while a guard is being evaluated, is a fault.
      *
      * @param event the event
-     * @throws HaltTaskException never from this class; propagated from the superclass
+     * @throws HaltTaskException on an operation of a task that was stopped, which has no effect; otherwise
+     *     propagated from the superclass
+     * @throws JmcUnsupportedEventException on a symbolic event
      * @throws HaltExecutionException on a re-entrant guard; on main's next event after a fault
      *     detected on another task's thread; or on main's {@code FINISH_EVENT} or
      *     {@code ASSUME_EVENT(false)} while a spawned process is still live
@@ -264,8 +289,15 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                     + " while a guard was being evaluated); a guard may read only its argument and "
                     + "captured locals or final fields", task == 1L);
         }
+        if (type == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT || MustStrategy.isLegacySymbolic(type)) {
+            throw refusal(type);
+        }
         if (type == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
             // Raised only when summarising is on and outside a receive guard (see MpThread.reportAssertion).
+            if (stopped.contains(task) || JmcRuntime.isPastItsEnd()) {
+                // A failed check in the clean-up code of a stopped task is no assertion of the program.
+                return;
+            }
             if (assertionsAsErr && task != 1L) {
                 if (asserted.containsKey(task)) {
                     fail("process " + task + " failed a second JmcAssert.check after its failed assertion; a process"
@@ -283,6 +315,13 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         if (fault != null && !delivered && task == 1L) {
             throw deliverFault();
         }
+        if ((stopped.contains(task) || JmcRuntime.isPastItsEnd()) && operationOfAStoppedTask(event)) {
+            // Before the event has any effect: nothing is sent, read, chosen or created. A task that ended
+            // itself by an assumption that does not hold is not among these: Java runs its clean-up code while
+            // the other tasks go on, and what that code sends is part of the execution.
+            LOGGER.debug("Task {} was stopped; its {} has no effect and stops it again", task, type);
+            throw HaltTaskException.blocked(task);
+        }
         super.updateEvent(event);
         if (type == JmcRuntimeEvent.Type.TASK_CREATED_EVENT) {
             if (Boolean.TRUE.equals(optParam(event, "daemon")) && optParam(event, "createdTask") instanceof Long c) {
@@ -296,25 +335,39 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                 }
             }
         } else if (type == JmcRuntimeEvent.Type.START_EVENT) {
-            pendingNotStarted.remove(task);
+            Long startedBy = event.getParam("startedBy");
+            if (startedBy == null || !stopped.contains(startedBy)) {
+                // Not for a start by the clean-up code of a stopped task: in the program that process stays
+                // created and never started, and is reported as any such process is.
+                pendingNotStarted.remove(task);
+            }
             // A started task is a valid destination even without a creation event (a JmcThread raises none).
             created.add(task);
-            Long startedBy = event.getParam("startedBy");
             if (startedBy != null) {
                 clocks = clocks.spawn(startedBy, task);
             }
             if (task != 1L) {
                 live.add(task);
             }
+            if (startedBy != null && stopped.contains(startedBy)) {
+                // Started by the clean-up code of a stopped task, from a process created earlier: in the program
+                // it is never started. It is stopped before its code runs.
+                stopped.add(task);
+                throw HaltTaskException.blocked(task);
+            }
         } else if (type == JmcRuntimeEvent.Type.FINISH_EVENT) {
             live.remove(task);
             if (task == 1L) {
-                if (!pendingNotStarted.isEmpty()) {
-                    fail(neverStarted(), true);
+                // Main was stopped and its code returned all the same (it caught the stop): in the program main
+                // still waits, so nothing is asked of the processes it left behind.
+                if (!stopped.contains(task)) {
+                    if (!pendingNotStarted.isEmpty()) {
+                        fail(neverStarted(), true);
+                    }
+                    requireNoLiveProcess("returned");
                 }
-                requireNoLiveProcess("returned");
-            } else if (Boolean.TRUE.equals(optParam(event, "failed")) && !(asserted.containsKey(task)
-                    && Boolean.TRUE.equals(optParam(event, "assertion")))) {
+            } else if (Boolean.TRUE.equals(optParam(event, "failed")) && !stopped.contains(task)
+                    && !(asserted.containsKey(task) && Boolean.TRUE.equals(optParam(event, "assertion")))) {
                 // A process failure is an error of the iteration when it happens, whether or not
                 // the process is awaited: latched on the failing thread, delivered to main like
                 // any latched fault.
@@ -331,6 +384,13 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             Long joined = event.getParam("joinedTask");
             if (joined != null) {
                 clocks = clocks.join(task, joined);
+                if (stopped.contains(joined)) {
+                    // In the program this await does not return: the awaited process waits for ever. It
+                    // returned here because the code of that process ended otherwise than by its stop. The
+                    // awaiter is stopped where it awaits, like the task it awaited.
+                    stopped.add(task);
+                    throw HaltTaskException.blocked(task);
+                }
             }
         } else if (type == JmcRuntimeEvent.Type.MP_SEND_EVENT) {
             CommunicationModel model = event.getParam("model");
@@ -370,6 +430,21 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
             answers.put(task, new PrimitiveValue(chosen));
             LOGGER.debug("Task {} nondet over {} options: chose {}", task, optionCount, chosen);
         }
+    }
+
+    /**
+     * Whether an event of a stopped task is an operation of the message-passing API, which has no effect and stops
+     * the task again: a send, a receive request of any kind (an await or a failed {@code MpProcess.assume} among
+     * them), a choice, or the creation of a process. The end of the task is not among them, nor is an event of
+     * another kind.
+     *
+     * @param event the event
+     * @return whether the event is such an operation
+     */
+    private static boolean operationOfAStoppedTask(JmcRuntimeEvent event) {
+        JmcRuntimeEvent.Type type = event.getType();
+        return type == JmcRuntimeEvent.Type.MP_SEND_EVENT || type == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
+                || type == JmcRuntimeEvent.Type.ND_EVENT || type == JmcRuntimeEvent.Type.TASK_CREATED_EVENT;
     }
 
     /**
@@ -498,6 +573,19 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         }
         LOGGER.error("mp-random fault: {}", message);
         throw f;
+    }
+
+    /**
+     * Records the refusal of an event as this iteration's fault, so that the run fails also if the program catches the
+     * exception, and as a broken rule, not a failure of the process.
+     *
+     * @param type the type of the refused event
+     * @return the exception for the caller to throw
+     */
+    private JmcUnsupportedEventException refusal(JmcRuntimeEvent.Type type) {
+        JmcUnsupportedEventException e = new JmcUnsupportedEventException(type, getClass().getSimpleName());
+        latch(e.getMessage());
+        return e;
     }
 
     /**
@@ -658,6 +746,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
                 }
             }
             LOGGER.debug("No runnable task; blocking parked receive of task {}", blocked);
+            stopped.add(blocked);
             return SchedulingChoice.blockTask(blocked);
         }
         List<Long> order = new ArrayList<>(runnable);
@@ -719,6 +808,7 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
         live.clear();
         daemons.clear();
         awaitBlocked.clear();
+        stopped.clear();
         created.clear();
         created.add(1L);
         pendingNotStarted.clear();
@@ -863,5 +953,11 @@ public class MpRandomSchedulingStrategy extends RandomSchedulingStrategy
      */
     public TaskClocks clocks() {
         return clocks;
+    }
+
+    /** Only the messages are explored, not the memory. */
+    @Override
+    public boolean missesRacesOnArrayElements() {
+        return false;
     }
 }

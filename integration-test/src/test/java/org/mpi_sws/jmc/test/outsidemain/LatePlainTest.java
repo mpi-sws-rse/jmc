@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -44,6 +45,15 @@ class LatePlainTest {
     /** Not a condition on the test: it would then never start, and a run of it alone would find no test. */
     private static void assumeVirtualThreads() {
         assumeTrue(Runtime.version().feature() >= 21, "virtual threads need Java 21");
+    }
+
+    /**
+     * The library's class is there before a check. With managed static fields the agent has a call in the static
+     * initializer of this class too, and on a thread that JMC does not control the check would refuse that one first.
+     */
+    @BeforeAll
+    static void loadTheLibrary() {
+        PlainLocks.sleep(0);
     }
 
     private static void check(String strategy, JmcFunctionalTestTarget.Target program) throws JmcCheckerException {

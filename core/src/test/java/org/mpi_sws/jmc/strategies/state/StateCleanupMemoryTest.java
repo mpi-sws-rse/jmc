@@ -520,12 +520,13 @@ class StateCleanupMemoryTest {
     }
 
     /**
-     * The daemon (task 2) creates another one (task 3) and starts it only in its clean-up code; task 3 sets the flag.
-     * In the program task 3 never starts, so main's read is refused, and task 3 is named.
+     * The daemon (task 2) creates another one (task 3) and starts it only in its clean-up code; task 3 would set the
+     * flag. In the program task 3 never starts, and here it is stopped at its start, before its code runs: the flag
+     * is not written, and the check reports what the program does without that write, main's failed assertion.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    void writeByDaemonThatCleanupCodeStarts_isRefused() throws Exception {
+    void daemonThatCleanupCodeStarts_doesNotRun() throws Exception {
         List<String> f = new ArrayList<>();
         Runnable program = with(Kind.FIELD::flag, done -> {
             MpProcess.runMain(() -> MpProcess.spawnDaemon(() -> {
@@ -536,8 +537,9 @@ class StateCleanupMemoryTest {
         });
         for (Options o : MODES) {
             StateRun r = run("daemon started by clean-up code", program, o, f);
-            if (r.thrown() == null || !refusal(OWNER + ".done", 3).equals(r.s().errorMessage())) {
-                f.add(r.label() + ": expected the refusal; " + r.describe());
+            if (r.thrown() == null || r.s().errorMessage() == null
+                    || !r.s().errorMessage().contains("daemon not done")) {
+                f.add(r.label() + ": expected main's failed assertion; " + r.describe());
             }
         }
         report(f);

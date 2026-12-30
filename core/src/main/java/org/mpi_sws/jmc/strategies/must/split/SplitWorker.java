@@ -874,6 +874,9 @@ public final class SplitWorker implements MustStrategy.SplitControl {
                     .strategyConstructor(c -> strategy)
                     .timeout(Duration.ofSeconds(worker.run.get("timeoutSeconds").getAsLong()))
                     .build();
+            // A worker reports a full heap itself, as a failure that can be retried; the checker's own end as
+            // incomplete would not reach the result of the split.
+            System.setProperty(JmcModelChecker.HEAP_PROPERTY, "0");
             new JmcModelChecker(config).check(new JmcFunctionalTestTarget(worker.run.get("program").getAsString(),
                     () -> MpProcess.runMain(program)));
             if (!worker.verified) {
@@ -886,12 +889,12 @@ public final class SplitWorker implements MustStrategy.SplitControl {
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
             thrown = e;
-            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
+            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program), e);
             outOfMemory = outOfMemory(e);
         } catch (RuntimeException | Error e) {
             failure = e.toString();
             thrown = e;
-            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program));
+            outcome = MpOutcome.ofFailure(strategy.failureKind(), MainWatch.seenBy(program), e);
             outOfMemory = outOfMemory(e);
         }
         if (worker.depth > 1) {

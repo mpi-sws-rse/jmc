@@ -6,6 +6,7 @@ import org.mpi_sws.jmc.api.util.concurrent.JmcTaskName;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.runtime.Generation;
+import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
@@ -13,7 +14,12 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
+import org.mpi_sws.jmc.strategies.mp.MpRandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -22,6 +28,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Predicate;
 
@@ -253,12 +260,34 @@ public final class MpThread extends Thread {
     private volatile boolean endedBlocked;
 
     /**
+     * Whether an operation of this package failed on this process's thread (R2); {@code null} unless a strategy that
+     * judges failures itself was installed when the process was created.
+     */
+    private final CallMarks marks;
+
+    /**
+     * The strategy this process was created under, if it judges failures itself ({@link TrustedFailures}); else
+     * {@code null}, and then the process runs in {@link #harness()}.
+     */
+    private final TrustedFailures trusted;
+    /** The iteration of {@link #trusted} in which this process was created; 0 without one. */
+    private final long iteration;
+    /** 1 once the thread that JMC started for this process has claimed it (R3); only with {@link TrustedFailures}. */
+    private volatile int claimed;
+    private static final AtomicIntegerFieldUpdater<MpThread> CLAIMED =
+            AtomicIntegerFieldUpdater.newUpdater(MpThread.class, "claimed");
+    /** How the body ended, set by the trusted harness before the end event; {@code null} until then. */
+    private MpHarnessAccess.BodyEnd ended;
+    /** What the body threw, set together with {@link #ended}; no method of it is called here. */
+    private Throwable thrown;
+
+    /**
      * Creates the thread for a process body; mints the task id now, as {@code JmcThread} does.
      *
      * @param body the process body
      */
     public MpThread(Runnable body) {
-        this(body, false, "");
+        this(refuseDirect(body), false, "");
     }
 
     /**
@@ -269,7 +298,7 @@ public final class MpThread extends Thread {
      * @param role the role name; the empty string for none
      */
     public MpThread(Runnable body, String role) {
-        this(body, false, role);
+        this(refuseDirect(body), false, role);
     }
 
     /**
@@ -280,7 +309,7 @@ public final class MpThread extends Thread {
      *     and its ending blocked on a receive does not make the execution blocked
      */
     public MpThread(Runnable body, boolean daemon) {
-        this(body, daemon, "");
+        this(refuseDirect(body), daemon, "");
     }
 
     private MpThread(Runnable body, boolean daemon, String role) {
@@ -305,6 +334,10 @@ public final class MpThread extends Thread {
         this.daemon = daemon;
         this.role = Objects.requireNonNull(role, "role");
         exitIfStale();
+        SchedulingStrategy installed = JmcRuntime.strategy();
+        this.marks = installed instanceof TrustedFailures ? new CallMarks() : null;
+        this.trusted = installed instanceof TrustedFailures s && s.active() ? s : null;
+        this.iteration = trusted == null ? 0 : trusted.iteration();
         this.epoch = EPOCH.get();
         this.generation = Generation.current();
         awaitOlderThreads(epoch);
@@ -331,7 +364,15 @@ public final class MpThread extends Thread {
             // Only processes made by MpProcess.create carry it: every other creation event is unchanged.
             created.param("pending", true);
         }
-        JmcRuntime.updateEvent(created.build());
+        JmcRuntime.updateEvent(ApiCall.event(created.build()));
+    }
+
+    /**
+     * Creates a process for {@link MpProcess}: as the public constructors, which a strategy that judges failures
+     * itself refuses to the program.
+     */
+    static MpThread make(Runnable body, boolean daemon, String role) {
+        return new MpThread(body, daemon, role);
     }
 
     /**
@@ -372,6 +413,12 @@ public final class MpThread extends Thread {
      */
     @Override
     public void start() {
+        refuseDirect();
+        start0();
+    }
+
+    /** {@link #start()} for {@link MpProcess}, without the refusal of a direct call. */
+    void start0() {
         exitIfStale();
         if (outlived()) {
             // A process object of an earlier iteration or check: its harness would end at once, without the start
@@ -470,6 +517,12 @@ public final class MpThread extends Thread {
     /** The harness; see the class comment. */
     @Override
     public void run() {
+        // R12: under every other strategy this is null, and what follows is the harness as it was.
+        TrustedFailures strategy = trusted != null ? trusted : trustedStrategy();
+        if (strategy != null) {
+            trustedRun(strategy);
+            return;
+        }
         MpThread outer = CURRENT.get();
         CURRENT.set(this);
         // The thread carries this process's generation while it runs it (any thread: a platform or a virtual one,
@@ -513,16 +566,21 @@ public final class MpThread extends Thread {
                         .taskId(taskId)
                         .param("startedBy", startedBy)
                         .build();
+        boolean stoppedAtTheStart = false;
         try {
             JmcRuntime.updateEvent(start);
         } catch (HaltTaskException e) {
-            LOGGER.error("Failed to start task: {}", e.getMessage());
+            // Of a process that the clean-up of a stopped one has started: in the program it is never started.
+            stoppedAtTheStart = true;
+            LOGGER.debug("Process {} stopped at its start: {}", taskId, e.getMessage());
         }
         boolean stale = false;
         try {
             JmcRuntime.yield(taskId);
             exitIfStale();
-            body.run();
+            if (!stoppedAtTheStart) {
+                body.run();
+            }
         } catch (Throwable e) {
             if (e instanceof ThreadExit) {
                 // Stale or the runtime's LeftoverThreadExit: the thread of an iteration that is over ends here.
@@ -534,9 +592,11 @@ public final class MpThread extends Thread {
                 // Of a close(), for example: Java throws what was thrown first.
                 failure = JmcRuntime.errorOfTheVirtualMachine(e);
                 endedBlocked = failure == null;
+                noteErrorOfTheVirtualMachine(e);
             } else {
                 LOGGER.error("Exception running the process: {}", e.toString());
                 failure = e;
+                noteErrorOfTheVirtualMachine(e);
             }
         }
         // outlived() also covers a body that caught the exit and returned, including in the window in which the
@@ -545,6 +605,13 @@ public final class MpThread extends Thread {
             // The iteration this process belonged to is over: report nothing to the next one.
             LOGGER.debug("Process {} outlived its iteration; ending without events", taskId);
             return;
+        }
+        if (JmcRuntime.isPastItsEnd() && JmcRuntime.errorOfTheVirtualMachine(failure) == null
+                && underMpRandom()) {
+            // JMC stopped the process, and its code went on: it caught the stop, or its clean-up threw something else.
+            // In the program it waits for ever, and so does its awaiter. mp-state stops the awaiter itself. Under must the
+            // await returns, and the next operation of the awaiter is refused.
+            endedBlocked = true;
         }
         JmcRuntimeEvent finish =
                 new JmcRuntimeEvent.Builder()
@@ -566,12 +633,174 @@ public final class MpThread extends Thread {
     }
 
     /**
+     * {@link #run()} under a strategy that judges failures itself. The process is claimed first (R3): only the thread
+     * that JMC started for it, and only once (R11: {@link #runningThread()} is the virtual thread, published before its
+     * start, or this thread). A call by anyone else is refused before {@link #CURRENT} or any event
+     * is touched.
+     */
+    private void trustedRun(TrustedFailures strategy) {
+        // Without marks the process was made before the strategy was installed.
+        if (marks == null || Thread.currentThread() != runningThread() || !CLAIMED.compareAndSet(this, 0, 1)) {
+            strategy.toolFault(TrustedFailures.Fault.DIRECT_ENTRY);
+            throw HaltExecutionException.error("direct call of MpThread.run");
+        }
+        CURRENT.set(this);
+        long outerGeneration = Generation.carry(generation);
+        try {
+            trustedHarness(strategy);
+        } catch (Throwable e) {
+            // Nothing below lets a throwable of the program out; this is a failure of the harness itself.
+            if (!strategy.iterationEnded(iteration)) {
+                strategy.toolFault(TrustedFailures.Fault.HARNESS);
+            }
+        } finally {
+            Runnable hook = afterHarnessForTesting;
+            if (hook != null) {
+                hook.run();
+            }
+            Generation.restore(outerGeneration);
+            CURRENT.remove();
+            synchronized (ALIVE) {
+                ALIVE.remove(this);
+                ALIVE.notifyAll();
+            }
+        }
+    }
+
+    private static boolean underMpRandom() {
+        SchedulingStrategy strategy = JmcRuntime.strategy();
+        if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
+            strategy = coverage.measured();
+        }
+        return strategy instanceof MpRandomSchedulingStrategy;
+    }
+
+    /**
+     * In a process that JMC has stopped, the strategy takes no failure: its clean-up is no part of the execution. An
+     * error of the virtual machine there means that JMC cannot vouch for the execution, so the check learns of it here.
+     */
+    private void noteErrorOfTheVirtualMachine(Throwable e) {
+        if (JmcRuntime.isTaskHalted() && JmcRuntime.errorOfTheVirtualMachine(e) != null) {
+            JmcRuntime.taskFailed(taskId, e);
+        }
+    }
+
+    /**
+     * The harness under a strategy that judges failures itself; {@link #harness()} is not used then.
+     *
+     * <p>Trusted termination (R5): between the end of the body and the strategy's decision, only a null test,
+     * {@code instanceof}, {@code Class.isInstance} (by the strategy) and {@code getClass().getName()} are applied to
+     * what the body threw; there is no log statement in this method or below it.
+     *
+     * <p>Leftovers (R6): every return before the end event first asks {@link TrustedFailures#iterationEnded}. If the
+     * iteration has not ended, the fault is recorded and the end event and the join still follow, so that the
+     * scheduler is called and the run ends at once.
+     */
+    private void trustedHarness(TrustedFailures strategy) {
+        boolean entered = false;
+        try {
+            if (outlived()) {
+                if (strategy.iterationEnded(iteration)) {
+                    return;
+                }
+                strategy.toolFault(TrustedFailures.Fault.LEFTOVER);
+            } else {
+                JmcRuntime.updateEvent(ApiCall.event(
+                        new JmcRuntimeEvent.Builder()
+                                .type(JmcRuntimeEvent.Type.START_EVENT)
+                                .taskId(taskId)
+                                .param("startedBy", startedBy)
+                                .build()));
+                JmcRuntime.yield(taskId);
+                exitIfStale();
+                confirm(marks, null);
+                entered = true;
+            }
+        } catch (Throwable fault) {
+            if (strategy.iterationEnded(iteration)) {
+                return;
+            }
+            strategy.toolFault(TrustedFailures.Fault.HARNESS);
+        }
+        Throwable e = null;
+        if (entered) {
+            try {
+                body.run();
+            } catch (Throwable t) {
+                e = t;
+            }
+        }
+        MpHarnessAccess.BodyEnd end = bodyEnd(entered, e);
+        if (end == MpHarnessAccess.BodyEnd.TOOL || end == MpHarnessAccess.BodyEnd.LEFTOVER) {
+            if (strategy.iterationEnded(iteration)) {
+                return;
+            }
+            if (end == MpHarnessAccess.BodyEnd.LEFTOVER) {
+                // An exit without the strategy's evidence is not one of a leftover thread.
+                strategy.toolFault(TrustedFailures.Fault.LEFTOVER);
+                end = MpHarnessAccess.BodyEnd.CONTROL;
+            }
+        }
+        thrown = e;
+        ended = end;
+        // A flag left set by the body would lose the wake-up of the scheduler below, and the run would end by time.
+        Thread.interrupted();
+        try {
+            JmcRuntime.updateEvent(ApiCall.event(
+                    new JmcRuntimeEvent.Builder()
+                            .type(JmcRuntimeEvent.Type.FINISH_EVENT)
+                            .taskId(taskId)
+                            .param("failed", e != null)
+                            .param("failure", e == null ? "null" : e.getClass().getName())
+                            .param("assertion", false)
+                            .param("caughtAssertion", false)
+                            .build()));
+        } catch (Throwable fault) {
+            if (strategy.iterationEnded(iteration)) {
+                return;
+            }
+            strategy.toolFault(TrustedFailures.Fault.HARNESS);
+        }
+        try {
+            JmcRuntime.join(taskId);
+        } catch (Throwable fault) {
+            if (!strategy.iterationEnded(iteration)) {
+                strategy.toolFault(TrustedFailures.Fault.HARNESS);
+            }
+        }
+    }
+
+    /**
+     * How the body ended, first match. A failed call of this package comes first, also after a normal return, so that
+     * nothing the program does after one counts as its own behaviour.
+     */
+    private MpHarnessAccess.BodyEnd bodyEnd(boolean entered, Throwable e) {
+        if (!entered || marks.isOpen() || marks.hasFailed()) {
+            return MpHarnessAccess.BodyEnd.TOOL;
+        }
+        if (e instanceof ThreadExit || outlived()) {
+            return MpHarnessAccess.BodyEnd.LEFTOVER;
+        }
+        if (e instanceof HaltTaskException || e instanceof HaltExecutionException
+                || e instanceof HaltCheckerException || e instanceof VirtualMachineError) {
+            return MpHarnessAccess.BodyEnd.CONTROL;
+        }
+        return e != null ? MpHarnessAccess.BodyEnd.THREW : MpHarnessAccess.BodyEnd.RETURNED;
+    }
+
+    /**
      * Awaits the process, exactly as {@code JmcThread.join1()}, then rethrows its failure, if any,
      * on the calling thread.
      *
      * @throws InterruptedException if the JVM join is interrupted
      */
     public void join1() throws InterruptedException {
+        refuseDirect();
+        join0();
+    }
+
+    /** {@link #join1()} for {@link MpProcess}, without the refusal of a direct call. */
+    void join0() throws InterruptedException {
         exitIfStale();
         if (daemon) {
             throw new IllegalStateException("process " + taskId + " is a daemon, which is not awaitable");
@@ -584,7 +813,7 @@ public final class MpThread extends Thread {
                         .param("waitingTask", taskId)
                         .build();
         try {
-            JmcRuntime.updateEventAndYield(request);
+            JmcRuntime.updateEventAndYield(ApiCall.event(request));
         } catch (HaltTaskException e) {
             LOGGER.error("Failed to join task : {}", e.getMessage());
         }
@@ -606,7 +835,7 @@ public final class MpThread extends Thread {
                         .param("joinedTask", taskId)
                         .build();
         try {
-            JmcRuntime.updateEventAndYield(completed);
+            JmcRuntime.updateEventAndYield(ApiCall.event(completed));
         } catch (HaltTaskException e) {
             LOGGER.error("Failed to complete join task : {}", e.getMessage());
         }
@@ -644,7 +873,7 @@ public final class MpThread extends Thread {
                         .param("awaitOfBlocked", taskId)
                         .build();
         // A HaltTaskException (the strategy blocked the awaiter) propagates, ending the awaiter.
-        Object answer = JmcRuntime.updateEventAndYield(request);
+        Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(request));
         exitIfStale();
         if (answer instanceof MpFaultValue f) {
             throw HaltExecutionException.error(f.message());
@@ -745,7 +974,7 @@ public final class MpThread extends Thread {
                 .param("message", String.valueOf(error.getMessage()))
                 .build();
         try {
-            JmcRuntime.updateEvent(event);
+            JmcRuntime.updateEvent(ApiCall.event(event));
         } catch (HaltTaskException e) {
             LOGGER.error("Failed to report the failed assertion of task {}: {}", t.taskId, e.getMessage());
         }
@@ -763,6 +992,119 @@ public final class MpThread extends Thread {
         if (t != null && t.outlived()) {
             throw new Stale(t.taskId);
         }
+    }
+
+    // ------------------------------------------------------------------ calls of this package (R1, R2)
+
+    /**
+     * Begins an operation of this package under a strategy that judges failures itself; called through {@link
+     * ApiCall#enter} as the first statement of each operation that raises an event, waits, or can fail for a reason of
+     * JMC. Marks the call on the calling process or on main, then refuses a call made while that strategy evaluates
+     * program code (before any task lookup: the evaluation may run inside a scheduling step).
+     *
+     * <p>There is no {@code finally} for the marks on purpose: whatever leaves the operation other than its normal
+     * return leaves the call open, before a handler of the program can run.
+     *
+     * @param operation the name of the operation, for the refusal
+     * @return the marks set, or {@code null} on a thread that is neither; to be passed to {@link #exitCall}
+     */
+    static CallMarks enterCall(String operation) {
+        if (!(JmcRuntime.strategy() instanceof TrustedFailures s)) {
+            return null;
+        }
+        CallMarks marks = mark(s);
+        if (s.active()) {
+            ApiCall.refuseInEvaluation(s, operation);
+        }
+        return marks;
+    }
+
+    /**
+     * Marks the calling process, or main while it runs the initialiser, as inside a call. Nothing before the marks can
+     * fail for a reason of JMC.
+     *
+     * <p>On main, a call after a failed one is refused at once. If the failed one was a wait, the started process is no
+     * longer awaited: the runtime may have another current task or none, or its scheduler may have ended because it
+     * found main not paused. A further wait of main might then never end. A process needs no refusal here: its next
+     * event is refused, or its end is.
+     */
+    static CallMarks mark(TrustedFailures strategy) {
+        MpThread t = CURRENT.get();
+        CallMarks marks = t != null ? t.marks : strategy.mainMarks();
+        if (marks == null) {
+            // Here and not only at the event: a call may fail before it, for example because there is no current task.
+            strategy.noteCaller();
+        } else {
+            marks.begin();
+            if (t == null && marks.hasFailed()) {
+                strategy.toolFault(TrustedFailures.Fault.FAILED_CALL);
+                throw HaltExecutionException.error("a call of the API failed before in the initialiser");
+            }
+        }
+        return marks;
+    }
+
+    /**
+     * Checks the answer of a scheduling operation (R4): called after the wait and its {@link #exitIfStale()}. A normal
+     * return of the runtime's wait does not prove that the strategy answered this request, so a strategy that judges
+     * failures itself is asked. Does nothing under any other strategy.
+     *
+     * @param marks what {@link ApiCall#enter} returned
+     * @param answer what the wait returned
+     */
+    static void confirm(CallMarks marks, Object answer) {
+        if (marks != null && JmcRuntime.strategy() instanceof TrustedFailures s && !s.confirm(answer)) {
+            s.toolFault(TrustedFailures.Fault.DELIVERY);
+            throw HaltExecutionException.error("an answer that the strategy did not give");
+        }
+    }
+
+    /** Ends an operation normally: the last statement before its return, and the only place that clears a mark. */
+    static void exitCall(CallMarks marks) {
+        if (marks != null) {
+            marks.end();
+        }
+    }
+
+    /** The active strategy if it judges failures itself, else {@code null}. */
+    static TrustedFailures trustedStrategy() {
+        return JmcRuntime.strategy() instanceof TrustedFailures s && s.active() ? s : null;
+    }
+
+    /**
+     * Refuses a direct call of an operation that only JMC may use, under a strategy that judges failures itself: the
+     * fault is recorded first, so the run cannot end with a verdict if the program swallows the exception.
+     */
+    static void refuseDirect() {
+        TrustedFailures s = trustedStrategy();
+        if (s != null) {
+            s.toolFault(TrustedFailures.Fault.DIRECT_ENTRY);
+            throw HaltExecutionException.error("direct use of a class of JMC's runtime");
+        }
+    }
+
+    /** {@link #refuseDirect()} as the first action of a public constructor. */
+    private static Runnable refuseDirect(Runnable body) {
+        refuseDirect();
+        return body;
+    }
+
+    /** What the strategy may read of this process (R3), or {@code null} if it is not claimed by the calling thread. */
+    MpHarnessAccess.Snapshot snapshot() {
+        if (claimed == 0 || Thread.currentThread() != runningThread()) {
+            return null;
+        }
+        return new MpHarnessAccess.Snapshot(taskId, iteration, marks.isOpen(), marks.hasFailed(), ended, thrown);
+    }
+
+    /** Whether a call is open on this process; for tests, on its own thread. */
+    boolean callOpen() {
+        return marks != null && marks.isOpen();
+    }
+
+    /** Whether a call failed on this process; for tests, on its own thread. */
+    boolean callFailed() {
+        return marks != null && marks.hasFailed();
     }
 
     /**

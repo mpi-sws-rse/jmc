@@ -248,7 +248,7 @@ public class JmcVisitor {
 
         if (enumVisitor.isEnum()) {
             ONLY_CALLS.set(true);
-            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy, true);
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 
@@ -261,7 +261,8 @@ public class JmcVisitor {
         if (finalizerVisitor.hasFinalizer()) {
             ONLY_CALLS.set(true);
             byte[] noted =
-                    JmcFinalizerClass.note(JmcUntrackedArrays.note(classFileBuffer, level, hierarchy));
+                    JmcFinalizerClass.note(
+                            JmcUntrackedArrays.note(classFileBuffer, level, hierarchy, false));
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 
@@ -363,6 +364,7 @@ public class JmcVisitor {
             accept(
                     cr,
                     managedChain(
+                            cr,
                             guarded,
                             syncScanData,
                             staticScan,
@@ -382,7 +384,13 @@ public class JmcVisitor {
             innermost = cw;
         } else {
             innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(
-                            cw, readValues, withoutArrays, hierarchy);
+                            cw,
+                            readValues,
+                            withoutArrays,
+                            hierarchy,
+                            new EarlyFinalFields(hierarchy),
+                            cr,
+                            new WritesBeforeSuper(cr));
         }
 
         innermost = new JmcThreadNameVisitor(innermost, hierarchy);
@@ -406,7 +414,7 @@ public class JmcVisitor {
                         new JmcStaticMethodVisitor(
                                 new JmcSyncMethodVisitor(replacing, syncScanData),
                                 level != InstrumentationLevel.SYNC_POINTS_ONLY));
-        accept(cr, cv);
+        accept(cr, tellsCreations(readValues, level) ? new JmcCreationVisitor(cv, hierarchy) : cv);
         return cw.toByteArray();
     }
 
@@ -417,6 +425,7 @@ public class JmcVisitor {
      * JmcManagedStaticVisitor} as the last transforming visitor; between it and the class writer
      * stands {@link JmcMemberCountGuard}, which refuses a class with too many fields or methods.
      *
+     * @param cr the class
      * @param cw the end of the chain: the class writer behind its member-count guard
      * @param syncScanData the result of the pre-scan for synchronized methods and blocks
      * @param staticScan the result of the pre-pass over the class's static fields
@@ -431,6 +440,7 @@ public class JmcVisitor {
      * @return the outermost visitor of the chain
      */
     private static ClassVisitor managedChain(
+            ClassReader cr,
             ClassVisitor cw,
             JmcSyncScanData syncScanData,
             JmcStaticInitScan staticScan,
@@ -447,7 +457,10 @@ public class JmcVisitor {
                             readValues,
                             staticScan.getEmittedFinalStatics(),
                             withoutArrays,
-                            hierarchy);
+                            hierarchy,
+                            new EarlyFinalFields(hierarchy),
+                            cr,
+                            new WritesBeforeSuper(cr));
         }
         inner = new JmcThreadNameVisitor(inner, hierarchy);
         // sees what the visitors before it have not replaced
@@ -466,7 +479,13 @@ public class JmcVisitor {
         // Inside the visitor of synchronized methods: the call then stands before the monitor of
         // a static synchronized method is taken, as the JVM initializes the class before it.
         inner = new JmcStaticUseVisitor(inner);
-        return new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        ClassVisitor outer = new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        return tellsCreations(readValues, level) ? new JmcCreationVisitor(outer, hierarchy) : outer;
+    }
+
+    /** Whether the created objects are told: for a strategy that gives the values of fields. */
+    private static boolean tellsCreations(boolean readValues, InstrumentationLevel level) {
+        return readValues && level != InstrumentationLevel.SYNC_POINTS_ONLY;
     }
 
     /**

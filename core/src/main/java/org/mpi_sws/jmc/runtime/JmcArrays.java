@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.runtime;
 
+import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 
 import java.util.Set;
@@ -12,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * methods of this class. The accesses are events if the strategy needs them ({@link
  * SchedulingStrategy#needsArrayElements}) and the agent option {@code arrayElements} is not switched
  * off, or if the agent has the option {@code readValues}. Otherwise they are plain accesses, and a
- * check whose strategy needs them says that it is incomplete. An access to the
+ * check whose strategy needs them says that it is incomplete; for the others see {@link SharedArrays}. An access to the
  * element {@code i} of an array is reported like an access to a field: the instance is the
  * array, the owner is {@link #OWNER}, and the name is the decimal form of {@code i}. A load
  * returns the value the strategy supplies for the read (see {@link JmcRuntimeUtils#yieldRead});
@@ -37,12 +38,19 @@ public final class JmcArrays {
     /** Whether the strategy of the running check needs the events. */
     private static volatile boolean needed;
 
+    /** Whether the strategy of the running check claims to see every access, so that code without events is a gap. */
+    private static volatile boolean seesAll;
+
     /** Called when a check or a replay begins. */
     static void begin(SchedulingStrategy strategy) {
         needed = strategy.needsArrayElements();
+        // Without that option such a strategy, must for example, does not deal with fields at all.
+        boolean givesValues = Boolean.getBoolean("jmc.agent.readValues");
+        seesAll = needed || givesValues && JmcModelChecker.exploresEveryExecution(strategy);
         boolean switchedOff =
                 "false".equalsIgnoreCase(System.getProperty("jmc.agent.arrayElements"));
-        tracked = Boolean.getBoolean("jmc.agent.readValues") || needed && !switchedOff;
+        tracked = givesValues || needed && !switchedOff;
+        SharedArrays.look(!tracked && !needed && strategy.missesRacesOnArrayElements());
         if (needed) {
             KEPT.forEach(
                     note ->
@@ -59,11 +67,13 @@ public final class JmcArrays {
     static void end() {
         tracked = false;
         needed = false;
+        seesAll = false;
+        SharedArrays.look(false);
     }
 
-    /** Notes that the check is incomplete if its strategy needs the accesses to array elements. */
+    /** Notes that the check is incomplete if its strategy claims to see every access. */
     static void noteIfNeeded(String reason) {
-        if (needed) {
+        if (seesAll) {
             JmcRuntime.noteIncomplete(reason);
         }
     }
@@ -73,7 +83,17 @@ public final class JmcArrays {
         if (tracked) {
             return false;
         }
-        notTracked();
+        if (needed) {
+            JmcRuntime.noteIncomplete(NOT_TRACKED);
+        }
+        return true;
+    }
+
+    private static boolean isPlain(Object array, int index, boolean write) {
+        if (!isPlain()) {
+            return false;
+        }
+        SharedArrays.access(array, index, index + 1, write);
         return true;
     }
 
@@ -82,6 +102,33 @@ public final class JmcArrays {
         if (needed) {
             JmcRuntime.noteIncomplete(NOT_TRACKED);
         }
+        SharedArrays.unseen("methods that are too large for the added code");
+    }
+
+    /**
+     * Precedes a load that is no event, in a class whose accesses are none, such as an enum.
+     *
+     * @param array the array
+     * @param index the index
+     * @param where the class and the method
+     */
+    public static void plainLoad(Object array, int index, String where) {
+        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), false, where);
+    }
+
+    /** Precedes a store like {@link #plainLoad} a load. */
+    public static void plainStore(Object array, int index, String where) {
+        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), true, where);
+    }
+
+    /**
+     * Notes a call that copies or changes elements in a class whose accesses are no events, such as an enum.
+     *
+     * @param method the class and the name of the method
+     */
+    public static void notTrackedHere(String method) {
+        notTrackedNow(method);
+        SharedArrays.unseen(method);
     }
 
     /**
@@ -153,7 +200,7 @@ public final class JmcArrays {
     /** Replaces {@code iaload}. */
     public static int loadInt(int[] array, int index) {
         int value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Integer) read(array, index, value, "I");
@@ -162,7 +209,7 @@ public final class JmcArrays {
     /** Replaces {@code laload}. */
     public static long loadLong(long[] array, int index) {
         long value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Long) read(array, index, value, "J");
@@ -171,7 +218,7 @@ public final class JmcArrays {
     /** Replaces {@code faload}. */
     public static float loadFloat(float[] array, int index) {
         float value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Float) read(array, index, value, "F");
@@ -180,7 +227,7 @@ public final class JmcArrays {
     /** Replaces {@code daload}. */
     public static double loadDouble(double[] array, int index) {
         double value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Double) read(array, index, value, "D");
@@ -189,7 +236,7 @@ public final class JmcArrays {
     /** Replaces {@code caload}. */
     public static char loadChar(char[] array, int index) {
         char value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Character) read(array, index, value, "C");
@@ -198,7 +245,7 @@ public final class JmcArrays {
     /** Replaces {@code saload}. */
     public static short loadShort(short[] array, int index) {
         short value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Short) read(array, index, value, "S");
@@ -214,13 +261,13 @@ public final class JmcArrays {
     public static int loadByte(Object array, int index) {
         if (array instanceof boolean[]) {
             boolean value = ((boolean[]) array)[index];
-            if (isPlain()) {
+            if (isPlain(array, index, false)) {
                 return value ? 1 : 0;
             }
             return (Boolean) read(array, index, value, "Z") ? 1 : 0;
         }
         byte value = ((byte[]) array)[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return value;
         }
         return (Byte) read(array, index, value, "B");
@@ -245,7 +292,7 @@ public final class JmcArrays {
      */
     public static void readRef(Object[] array, int index) {
         Object value = array[index];
-        if (isPlain()) {
+        if (isPlain(array, index, false)) {
             return;
         }
         Object read = read(array, index, value, "Ljava/lang/Object;");
@@ -259,7 +306,7 @@ public final class JmcArrays {
     /** Reads an element of an array of objects for {@link JmcArrayMethods}. */
     static Object loadRef(Object[] array, int index) {
         Object value = array[index];
-        return isPlain() ? value : read(array, index, value, "Ljava/lang/Object;");
+        return isPlain(array, index, false) ? value : read(array, index, value, "Ljava/lang/Object;");
     }
 
     /** Follows {@code aaload}: gives the element back what {@link #readRef} has displaced. */
@@ -273,7 +320,7 @@ public final class JmcArrays {
 
     /** Replaces {@code iastore}. */
     public static void storeInt(int[] array, int index, int value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             array[index] = value;
             return;
         }
@@ -285,7 +332,7 @@ public final class JmcArrays {
 
     /** Replaces {@code lastore}. */
     public static void storeLong(long[] array, int index, long value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             array[index] = value;
             return;
         }
@@ -297,7 +344,7 @@ public final class JmcArrays {
 
     /** Replaces {@code fastore}. */
     public static void storeFloat(float[] array, int index, float value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             array[index] = value;
             return;
         }
@@ -309,7 +356,7 @@ public final class JmcArrays {
 
     /** Replaces {@code dastore}. */
     public static void storeDouble(double[] array, int index, double value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             array[index] = value;
             return;
         }
@@ -321,7 +368,7 @@ public final class JmcArrays {
 
     /** Replaces {@code castore}. */
     public static void storeChar(char[] array, int index, char value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             array[index] = value;
             return;
         }
@@ -333,7 +380,7 @@ public final class JmcArrays {
 
     /** Replaces {@code sastore}. */
     public static void storeShort(short[] array, int index, short value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             array[index] = value;
             return;
         }
@@ -352,7 +399,7 @@ public final class JmcArrays {
      * @param value the value on the operand stack; a boolean array takes its lowest bit
      */
     public static void storeByte(Object array, int index, int value) {
-        if (isPlain()) {
+        if (isPlain(array, index, true)) {
             if (array instanceof boolean[]) {
                 ((boolean[]) array)[index] = (value & 1) != 0;
             } else {
@@ -379,6 +426,8 @@ public final class JmcArrays {
     public static void storeRef(Object[] array, int index, Object value) {
         if (isPlain()) {
             array[index] = value;
+            // Not before: the store can fail.
+            SharedArrays.access(array, index, index + 1, true);
             return;
         }
         checkIndex(index, array.length);

@@ -10,6 +10,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.mp.Premise;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.summary.PairingCheck;
 import org.mpi_sws.jmc.mp.summary.RunIdentity;
@@ -685,6 +686,7 @@ public final class MpLauncher {
 
         System.out.println("program:    " + programClass.getName());
         System.out.println("strategy:   " + strategy);
+        printPremise(strategy);
         System.out.println("iterations: " + (iterations == 0 ? "unbounded, timeout " + timeoutSeconds + " s"
                 : iterations + " requested"));
         System.out.println("seed:       " + seed);
@@ -702,6 +704,7 @@ public final class MpLauncher {
 
         JmcModelCheckerReport report = null;
         String failure = null;
+        Throwable thrown = null;
         long startNanos = System.nanoTime();
         try {
             JmcCheckerConfiguration.Builder builder =
@@ -733,8 +736,10 @@ public final class MpLauncher {
                                     // daemons run on after main's body (raises nothing without them)
                                     () -> MpProcess.runMain(watched)));
         } catch (JmcCheckerException e) {
+            thrown = e;
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
         } catch (RuntimeException | Error e) {
+            thrown = e;
             // The checker lets an Error (an AssertionError raised by main) out unwrapped.
             failure = e.toString();
         }
@@ -750,7 +755,12 @@ public final class MpLauncher {
             int blocked = report.getBlockedIterations();
             System.out.println("ran:        " + total + " iterations");
             System.out.println("blocked:    " + blocked + " (counted by the strategy)");
-            System.out.println("completed:  " + (total - blocked));
+            int completed = report.getCompletedIterations();
+            System.out.println("completed:  " + completed);
+            if (completed + blocked != total) {
+                System.out.println("cut short:  " + (total - completed - blocked)
+                        + " (ended at a state visited before, or at a limit)");
+            }
             System.out.printf(
                     Locale.ROOT,
                     "rate:       %.1f iterations/s%n",
@@ -894,9 +904,13 @@ public final class MpLauncher {
                 // The check completed; only the launcher's output could not be written.
                 return EXIT_REFUSED;
             }
+            if ("reports".equals(verdict)) {
+                // The miss is real, whatever ended the check after it; a split run says the same.
+                return EXIT_VIOLATION;
+            }
             MpFailureKind kind = mustStrategy != null ? mustStrategy.failureKind()
                     : recorder != null ? recorder.failureKind() : sampler != null ? sampler.failureKind() : null;
-            return status(MpOutcome.ofFailure(kind, watched.seen()));
+            return status(MpOutcome.ofFailure(kind, watched.seen(), thrown));
         }
         if (verdict == null && assertionIterations > 0) {
             // Count and export: an execution with a failed assertion is a violation (the export is written). The
@@ -1455,6 +1469,7 @@ public final class MpLauncher {
         String classPath = System.getProperty("java.class.path");
         System.out.println("program:    " + programClass.getName());
         System.out.println("strategy:   must");
+        printPremise("must");
         System.out.println("iterations: unbounded, timeout " + timeoutSeconds + " s");
         System.out.println("seed:       " + seed);
         System.out.println("reportPath: " + reportPath);
@@ -1878,6 +1893,7 @@ public final class MpLauncher {
         // replayed process must fail the same check at the same point, and its awaiter goes on.
         replay.setAssertionsAsErr(GraphReplayStrategy.hasError(threads));
         String failure = null;
+        List<String> limits = List.of();
         try {
             JmcCheckerConfiguration config = new JmcCheckerConfiguration.Builder()
                     .strategyType("mp-random")
@@ -1888,8 +1904,8 @@ public final class MpLauncher {
                     .wipeReportPath(true)
                     .strategyConstructor(c -> replay)
                     .build();
-            new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
-                    () -> MpProcess.runMain(program)));
+            limits = new JmcModelChecker(config).check(new JmcFunctionalTestTarget(programClass.getName(),
+                    () -> MpProcess.runMain(program))).getLimits();
         } catch (JmcCheckerException e) {
             failure = e.getMessage() != null ? e.getMessage() : e.toString();
         } catch (RuntimeException | Error e) {
@@ -1909,7 +1925,7 @@ public final class MpLauncher {
             status = namedCommand != null && JmcRuntime.boundMessage() != null ? EXIT_INCOMPLETE : 1;
         } else {
             System.out.println("replay: reproduced (" + replay.events() + " events, " + threads.size() + " threads)");
-            printLimits(CheckLimits.noted());
+            printLimits(limits);
             status = 0;
         }
         for (String w : new java.util.LinkedHashSet<>(warnings)) {
@@ -2551,6 +2567,15 @@ public final class MpLauncher {
             limits.add("the limits of the workers' executions could not be read (" + e + ")");
         }
         printLimits(List.copyOf(limits));
+    }
+
+    /** What every result of the strategy takes for granted. Printed at the start, so a run that is killed has it too. */
+    private static void printPremise(String strategy) {
+        String premise = strategy.equals("must") ? MustStrategy.premiseNow()
+                : strategy.equals("mp-state") ? Premise.NOTHING_SHARED : null;
+        if (premise != null) {
+            System.out.println("premise:    " + premise);
+        }
     }
 
     /** What the result does not cover, one line each; no line if there is nothing. */

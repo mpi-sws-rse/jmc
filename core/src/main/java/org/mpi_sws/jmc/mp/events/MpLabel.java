@@ -1,8 +1,11 @@
 package org.mpi_sws.jmc.mp.events;
 
+import org.mpi_sws.jmc.mp.symbolic.SymBool;
+
 /**
  * The label {@code l ∈ Lab} of a Must execution-graph event (Definition 3.1): a send, a receive,
- * a nondeterministic choice, a block, or an error; with shared memory also a read or a write of a location.
+ * a nondeterministic choice, a block, or an error; with shared memory also a read or a write of a location; with
+ * symbolic values also a constraint.
  *
  * <p>Labels are pure values. A receive label records its model and blocking attribute
  * {@code β ∈ {b, nb}} but not its predicate: the predicate is behaviour, not identity, and two
@@ -113,6 +116,28 @@ public sealed interface MpLabel {
                 throw new IllegalArgumentException(
                         "chosen " + chosen + " out of range for " + optionCount + " options");
             }
+        }
+    }
+
+    /**
+     * {@code C(φ)}: a branch on the symbolic condition {@code formula}, with the outcome taken in this execution. The
+     * path constraint of a graph is the conjunction of its constraints, {@code φ} or {@code ¬φ} by the outcome. Two
+     * labels are equal if their formulas are equal as terms ({@link SymBool}), not if they are equivalent.
+     *
+     * @param formula the condition
+     * @param taken whether the execution takes the side on which it holds
+     */
+    record Constraint(SymBool formula, boolean taken) implements MpLabel {
+
+        /** Checks the formula. */
+        public Constraint {
+            java.util.Objects.requireNonNull(formula, "formula");
+        }
+
+        /** The label for a message or a log, with a long formula cut ({@link SymBool#brief}). Not an identity. */
+        @Override
+        public String toString() {
+            return "Constraint[formula=" + formula.brief() + ", taken=" + taken + "]";
         }
     }
 

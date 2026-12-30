@@ -239,6 +239,7 @@ public class JmcReentrantLock implements Lock {
      */
     public JmcReentrantLock(boolean fair) {
         this.fair = fair;
+        JmcRuntimeUtils.created(this);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this, 0, "org/mpi_sws/jmc/api/util/concurrent/JmcReentrantLock", "token", "I");
         token = 0;
@@ -255,6 +256,13 @@ public class JmcReentrantLock implements Lock {
     public JmcReentrantLock(Object lockObj) {
         this.fair = false;
         this.lockObj = lockObj;
+    }
+
+    /** A lock of JMC itself, on a new object that its events name. */
+    static JmcReentrantLock onNewObject() {
+        Object object = new Object();
+        JmcRuntimeUtils.created(object);
+        return new JmcReentrantLock(object);
     }
 
     /**

@@ -12,5 +12,9 @@ package org.mpi_sws.jmc.mp.events;
  * backend stores messages inside states and compares states for equality, and symmetry reduction
  * rewrites {@link Tid}s inside payloads; both break silently on a mutable or identity-compared
  * message.
+ *
+ * <p>All methods that JMC calls on a message and on everything inside it ({@code equals}, {@code hashCode}, traversal of
+ * a container, record accessors) must terminate, must have no effect that the program can observe, must be
+ * deterministic, and must not call the JMC API: JMC calls them at times, on threads and as often as it likes.
  */
 public interface MpMessage {}

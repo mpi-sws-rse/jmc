@@ -1,10 +1,13 @@
 package org.mpi_sws.jmc.api.util.statements;
 
 import org.mpi_sws.jmc.api.mp.MpThread;
+import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
+import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
 import org.mpi_sws.jmc.api.symbolic.bool.JmcBooleanFormula;
 
 /**
@@ -24,6 +27,7 @@ public class JmcAssert {
      * @param condition the condition that must be {@code true}
      */
     public static void check(boolean condition) {
+        ApiCallers.note();
         if (!condition) {
             AssertionError e = new AssertionError("Assertion failed");
             reportToMessagePassing(e);
@@ -39,6 +43,7 @@ public class JmcAssert {
      * @param message the failure message
      */
     public static void check(boolean condition, String message) {
+        ApiCallers.note();
         if (!condition) {
             AssertionError e = new AssertionError(message);
             reportToMessagePassing(e);
@@ -70,6 +75,7 @@ public class JmcAssert {
      * @param formula the symbolic boolean formula that must hold
      */
     public static void check(JmcBooleanFormula formula) {
+        refuseUnderTrustedFailures();
         check(ask(formula));
     }
 
@@ -83,6 +89,7 @@ public class JmcAssert {
      * @param message the failure message
      */
     public static void check(JmcBooleanFormula formula, String message) {
+        refuseUnderTrustedFailures();
         check(ask(formula), message);
     }
 
@@ -100,5 +107,18 @@ public class JmcAssert {
         }
         throw JmcRuntime.unanswered(
                 JmcRuntimeEvent.Type.SYMB_ASSERT_EVENT, "the strategy (it gave no answer: " + answer + ")");
+    }
+
+    /**
+     * Refuses a symbolic assertion under a strategy that judges the failures of processes itself, before the task
+     * lookup: such a strategy has no symbolic values. The fault is recorded before the throw. {@link MpThread} is not
+     * touched, for the reason given at {@link #reportToMessagePassing}.
+     */
+    private static void refuseUnderTrustedFailures() {
+        ApiCallers.note();
+        if (JmcRuntime.strategy() instanceof TrustedFailures s && s.active()) {
+            s.toolFault(TrustedFailures.Fault.DIRECT_ENTRY);
+            throw HaltExecutionException.error("symbolic assertions are not supported by the strategy");
+        }
     }
 }

@@ -209,6 +209,33 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
 
     /** {@inheritDoc} */
     @Override
+    public void created(Long taskId, Object object) {
+        this.schedulingStrategy.created(taskId, object);
+    }
+
+    @Override
+    public boolean missesDefaultsOfFinalFields() {
+        return this.schedulingStrategy.missesDefaultsOfFinalFields();
+    }
+
+    @Override
+    public String premise() {
+        return this.schedulingStrategy.premise();
+    }
+
+    @Override
+    public boolean needsCreatedObjects() {
+        return this.schedulingStrategy.needsCreatedObjects();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public boolean missesRacesOnArrayElements() {
+        return this.schedulingStrategy.missesRacesOnArrayElements();
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public boolean needsOrderOfPoolTasks() {
         return this.schedulingStrategy.needsOrderOfPoolTasks();
     }
@@ -341,6 +368,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     @Override
     public boolean hasUnexplored() {
         return schedulingStrategy.hasUnexplored();
+    }
+
+    @Override
+    public boolean watchesTheHeap() {
+        return schedulingStrategy.watchesTheHeap();
     }
 
     @Override

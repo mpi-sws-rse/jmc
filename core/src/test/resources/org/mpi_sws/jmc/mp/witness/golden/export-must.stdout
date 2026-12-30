@@ -1,6 +1,7 @@
 == thread main: report and log4j lines, in order
 program:    org.mpi_sws.jmc.mp.j8s.OnlineBank
 strategy:   must
+premise:    processes are assumed to share nothing outside the API; this is not checked
 iterations: unbounded, timeout 300 s
 seed:       1
 reportPath: rep
@@ -9,6 +10,7 @@ TS [main]  INFO o.m.j.c.JmcCheckerConfiguration - Using seed: 1
 TS [main]  INFO o.m.j.c.JmcModelChecker - JMC checker started
 TS [main]  INFO o.m.j.c.JmcModelChecker - Completed 0 iterations
 TS [main]  INFO o.m.j.c.JmcModelChecker - Model checking completed covering: 12 iterations
+TS [main]  INFO o.m.j.c.JmcModelChecker - Premise of this result: processes are assumed to share nothing outside the API; this is not checked
 TS [main]  INFO o.m.j.c.JmcModelChecker - Model checking explored: 12 completed iterations
 TS [main]  INFO o.m.j.c.JmcModelChecker - Model checking explored: 0 blocked iterations
 ran:        12 iterations

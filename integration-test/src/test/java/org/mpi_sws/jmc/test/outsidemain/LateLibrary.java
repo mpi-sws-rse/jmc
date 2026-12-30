@@ -24,7 +24,13 @@ import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 @JmcIgnoreInstrumentation
 final class LateLibrary {
 
+    /** Far longer than a test: what waits for this time goes on only when the test ends it. */
+    private static final long LONG_SECONDS = 600;
+
     private static volatile AutoCloseable open = () -> {};
+
+    /** Opened when an execution of the program ends. */
+    private static volatile CountDownLatch end = new CountDownLatch(1);
 
     /** When the last execution of the program ended, and when the library called; 0 if not. */
     private static volatile long ended;
@@ -35,6 +41,7 @@ final class LateLibrary {
 
     static void end() {
         ended = System.nanoTime();
+        end.countDown();
     }
 
     static boolean hasCalledAfterTheEnd() {
@@ -51,12 +58,45 @@ final class LateLibrary {
         called = 0;
         try {
             switch (how) {
-                case "calls soon" -> thread(300, callback);
-                case "calls late" -> thread(3000, callback);
+                case "calls soon" -> {
+                    CountDownLatch execution = new CountDownLatch(1);
+                    end = execution;
+                    Thread t =
+                            new Thread(
+                                    () -> {
+                                        awaitWithLimit(execution);
+                                        // Main still has to end; the check then looks for up to a second.
+                                        PlainLocks.sleep(100);
+                                        called = System.nanoTime();
+                                        callback.run();
+                                    },
+                                    "library");
+                    t.start();
+                    open = () -> {
+                        execution.countDown();
+                        t.join();
+                    };
+                }
+                case "calls late" -> {
+                    // Only a wait with a limit: a thread that waits without one is at rest.
+                    CountDownLatch checked = new CountDownLatch(1);
+                    Thread t =
+                            new Thread(
+                                    () -> {
+                                        awaitWithLimit(checked);
+                                        callback.run();
+                                    },
+                                    "library");
+                    t.start();
+                    open = () -> {
+                        checked.countDown();
+                        t.join();
+                    };
+                }
                 case "timer" -> {
                     ScheduledExecutorService timer = Executors.newScheduledThreadPool(1);
                     open = timer::shutdownNow;
-                    timer.schedule(callback, 3, TimeUnit.SECONDS);
+                    timer.schedule(callback, LONG_SECONDS, TimeUnit.SECONDS);
                 }
                 case "idle worker" -> idle(Executors.newFixedThreadPool(1));
                 case "idle worker with a limit" ->
@@ -104,9 +144,12 @@ final class LateLibrary {
                 case "sleeps in a call of JUnit" -> {
                     Thread t =
                             new Thread(
-                                    () -> Assertions.assertDoesNotThrow(() -> Thread.sleep(3000)), "library");
+                                    () -> Assertions.assertDoesNotThrow(LateLibrary::sleepUntilInterrupted), "library");
                     t.start();
-                    open = () -> t.join(10_000);
+                    open = () -> {
+                        t.interrupt();
+                        t.join();
+                    };
                 }
                 case "hands its work over" -> {
                     AtomicBoolean ends = new AtomicBoolean();
@@ -234,7 +277,13 @@ final class LateLibrary {
                     open = never::countDown;
                     PlainLocks.sleep(200);
                 }
-                case "virtual sleeps" -> virtual(() -> PlainLocks.sleep(3000));
+                case "virtual sleeps" -> {
+                    Thread t = virtual(LateLibrary::sleepUntilInterrupted);
+                    open = () -> {
+                        t.interrupt();
+                        t.join();
+                    };
+                }
                 case "virtual has waited with a time limit" -> {
                     LinkedBlockingQueue<Integer> queue = new LinkedBlockingQueue<>();
                     CountDownLatch ended = new CountDownLatch(1);
@@ -309,7 +358,8 @@ final class LateLibrary {
     }
 
     private static void process(boolean virtual) throws Exception {
-        Process process = new ProcessBuilder("sleep", "3").start();
+        Process process = new ProcessBuilder("sleep", "" + LONG_SECONDS).start();
+        open = () -> process.destroyForcibly().waitFor();
         Runnable body =
                 () -> {
                     try {
@@ -318,12 +368,14 @@ final class LateLibrary {
                         Thread.currentThread().interrupt();
                     }
                 };
-        if (virtual) {
-            virtual(body);
-        } else {
-            new Thread(body, "library").start();
+        Thread t = virtual ? virtual(body) : new Thread(body, "library");
+        if (!virtual) {
+            t.start();
         }
-        open = () -> process.destroyForcibly().waitFor();
+        open = () -> {
+            process.destroyForcibly().waitFor();
+            t.join();
+        };
         PlainLocks.sleep(200);
     }
 
@@ -343,22 +395,26 @@ final class LateLibrary {
     }
 
     /** Java 17 has no virtual threads. */
-    private static void virtual(Runnable body) throws ReflectiveOperationException {
+    private static Thread virtual(Runnable body) throws ReflectiveOperationException {
         Thread t = (Thread) Thread.class.getMethod("startVirtualThread", Runnable.class).invoke(null, body);
         open = () -> t.join(10_000);
+        return t;
     }
 
-    private static void thread(long millis, Runnable callback) {
-        Thread t =
-                new Thread(
-                        () -> {
-                            PlainLocks.sleep(millis);
-                            called = System.nanoTime();
-                            callback.run();
-                        },
-                        "library");
-        t.start();
-        open = () -> t.join(10_000);
+    private static void sleepUntilInterrupted() {
+        try {
+            TimeUnit.SECONDS.sleep(LONG_SECONDS);
+        } catch (InterruptedException e) {
+            // ends
+        }
+    }
+
+    private static void awaitWithLimit(CountDownLatch latch) {
+        try {
+            latch.await(LONG_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void idle(ExecutorService pool) throws Exception {

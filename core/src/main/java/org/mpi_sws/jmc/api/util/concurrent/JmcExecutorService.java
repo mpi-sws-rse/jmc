@@ -85,6 +85,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 new JmcThreadFactory());
         this.capacity = capacity;
         this.names = new JmcPoolNames(capacity);
+        JmcRuntimeUtils.created(this);
         startWorkers();
     }
 
@@ -104,6 +105,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                 threadFactory);
         this.capacity = capacity;
         this.names = new JmcPoolNames(capacity);
+        JmcRuntimeUtils.created(this);
         startWorkers();
     }
 
@@ -134,6 +136,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
         );
         this.capacity = maximumPoolSize;
         this.names = new JmcPoolNames(capacity);
+        JmcRuntimeUtils.created(this);
         startWorkers();
     }
 
@@ -360,6 +363,9 @@ public class JmcExecutorService extends ThreadPoolExecutor {
                             && awaitedBy.contains(JmcRuntime.currentTask()));
         }
         boolean terminated = isShutdown.get() && counter.get() == 0 && !hasWaitingTask(queue);
+        if (terminated) {
+            JmcRuntime.noteOrdered();
+        }
         JmcRuntime.yield();
         return terminated;
     }
@@ -472,7 +478,7 @@ public class JmcExecutorService extends ThreadPoolExecutor {
     private JmcReentrantLock submissionLock() {
         if (submissionGeneration != Generation.current()) {
             // Neither this constructor nor these lines yield, so one task does this.
-            submission = new JmcReentrantLock(new Object());
+            submission = JmcReentrantLock.onNewObject();
             lastTask = null;
             submissionGeneration = Generation.current();
         }

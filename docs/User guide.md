@@ -71,8 +71,11 @@ An `Error` that the thread or the task catches itself does not fail the test. A 
 test in whichever thread it occurs. So does an exception of the strategy itself on an operation of the program, even if
 the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
 thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
-does not hold (`JmcAssume`) is no failure: it halts its thread or task, and whoever calls `get()` on that task. What
-the other threads do still counts. The processes of the message-passing API have
+does not hold (`JmcAssume`) is no failure. The rule: a failed assumption stops the task there for good, and its clean-up
+counts for nothing. What the task did before, and what the other threads do, counts. This version does not keep the rule
+in full: the `finally` blocks of the stopped thread run, it leaves its `synchronized` blocks, and the other threads see
+what this writes and that it releases a lock. So a check can report a failure that exists only because of this clean-up;
+no failure is missed. The processes of the message-passing API have
 [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
@@ -122,6 +125,10 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
+  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
+  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
+  wait for no thread or task that can wait for ever.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
@@ -213,7 +220,18 @@ The agent rewrites the calls in the classes that it instruments. It does not see
 
 If a method of a class with a finalizer (`protected void finalize()`) runs in a check, the result says so: "the code of
 the class ... is not tracked, because it has a finalizer". A race or a lock in such a class is not seen. It is a limit under
-every strategy, and under `trust` the result is also "incomplete". Remove the finalizer for the test.
+every strategy. The result is also "incomplete" under `trust`, and with `readValues=true` under every strategy that
+explores all executions, such as `jmt`. Remove the finalizer for the test.
+
+The same holds for an enum with a method that reads or writes a field of another class directly, as in
+`enum Op { INC; void apply(Cell c) { c.x++; } }`: "the code of the enum ... reads or writes fields of other classes, which
+JMC does not see". If no other thread uses these fields at the same time, no race is missed. Let the enum call a method of
+the class instead, such as `c.increment()`; its accesses are seen. Do not call it from a `synchronized` method or block of
+the enum: JMC does not know that lock, and the check can hang. What a constructor or the static initialiser of an enum does
+directly to fields of other classes is not named, nor is a constructor of an enum that gives its object to other code
+before it ends. With `readValues=true`, `jmt` and `must` do not give the value that a
+method of such an enum, or of a class with a finalizer, writes to a field that the program has used before: a later read
+gets the older value, so the check can fail for a correct program or pass for a wrong one.
 
 What a library does with threads of its own is described under "Threads that JMC does not control".
 
@@ -232,8 +250,48 @@ A check that is incomplete, or that ends at its time limit, states the assumptio
 When `must` splits a check over several JVMs, the launcher prints the limits of all of them; the assumptions of the workers
 are not stated.
 
+Every result of `must` and `mp-state` also states what these strategies take for granted, whatever the program does:
+that processes share nothing outside the message-passing API. By default this is not checked, so a program that breaks it
+can pass although it has a failure. `must` with `readValues=true` or with its ownership check looks at the fields of
+instrumented classes, and its sentence says what it leaves out. See `getPremise()` in the report and
+[the restrictions](must-api.md#the-mp-state-strategy). A cutoff run
+states it in its own list of premises instead, as (O-iso).
+
 A result without an assumption can still have limits, for example on the `size()` of a map under `trust`. The limits
 that JMC notes are in `JmcModelCheckerReport.getLimits()`, and the log warns of each.
+
+## Obligations and cutoff runs
+
+`ObligationRunner` checks a program of state machines step by step from templates. A cutoff run explores a program with
+`must` and stops a process when its declared states repeat. It is a prototype that only JMC's own code can start today.
+Both answers hold only under premises.
+
+- **What SAFE assumes.** The result line of a cutoff run with the verdict SAFE ends with "assuming" and the labels of the
+  premises, such as (A-det) and (O-D). The text of each premise is printed directly above the line.
+- **A process must be a function of its arguments**, that is, of its state and the answers that it gets. JMC does not
+  detect every program that breaks this. For example, a process may not read a static field that is not final. In a
+  class that the agent rewrites, JMC sees the read and refuses the run, except with
+  `instrumentationLevel=sync_points_only`. In a class that the agent does not rewrite, and in a run without the agent,
+  it does not see it, and "PROVED" or SAFE can be wrong.
+- **With or without the agent.** `ObligationRunner` runs both ways. A cutoff run gives SAFE or UNSAFE only without the
+  agent; with it the answer is UNKNOWN(ISOLATION_RUN) instead. "PROVED" does not say whether the agent was there, and SAFE
+  does not say that it was absent.
+- **A message that can name the wrong cause.** After an obligation that JMC has refused, the next ones of the same
+  report, and later runs in the same JVM, can be UNSUPPORTED with "the static initialiser of K may have failed earlier
+  in this JVM, which then never runs it again; use a new JVM". JMC says so for every class of the program that has a
+  static initialiser and was not yet initialised then. The class K may be untouched and correct. Look at the first
+  refusal in the report, and at the end of the message after "What happened"; then run the program in a new JVM.
+- **The time limits of a cutoff run** hold for a phase: 30 s for the set-up, 60 s for each iteration and 10 s for the
+  tear-down, by default. The last search for further work, which finds none, counts as an iteration. By default nothing
+  limits the whole run: one with k iterations can take about k times the limit of an iteration. `withTotal` sets a limit for
+  the whole run. When a limit passes, the answer is UNKNOWN(TIME). JMC promises an end after a phase stops making progress,
+  not a length of the run.
+- **A nearly full heap.** If JMC stops the check because the heap is nearly full, an obligation answers INTERNAL_ERROR
+  with "exhausted=false" and a cutoff run answers UNKNOWN(INCOMPLETE) with a text that begins "missing: exhausted".
+  Neither names the heap; the warning "The heap is nearly full" in JMC's log does. Give the JVM more memory (`-Xmx`).
+- **One cutoff run in a JVM.** A second one is refused, also after the first has ended, and so is one after another
+  check. If two threads start one at once, only one runs, and it can answer UNKNOWN because of the other's attempt.
+  Start each in a JVM of its own.
 
 ## Threads that JMC does not control
 
@@ -316,7 +374,15 @@ every execution and do not say so, nor do the estimators. If one of the other li
 steps of the processes between two decisions), the check is "incomplete" as well, with the reason
 `mp-state reached a limit of its own` and the list of these limits. If the heap was nearly full, the search is stopped
 and the reason is `mp-state ended its search because the heap was nearly full; give the JVM more memory (-Xmx) or bound
-the search`.
+the search`. For every other strategy the checker itself looks at the heap between two executions: if at least 90 % of
+its greatest size is in use, and still at least 80 % after a collection, the check ends there without a failure, as
+"incomplete" with the reason `the check ended early because the heap was nearly full; give the JVM more memory (-Xmx)
+or bound the check: after K executions` (`after K of N executions` with a bound). A check that ran until the JVM failed
+with `OutOfMemoryError` before, or became slower and slower, now ends in this way. `-Djmc.maxHeapPercent=P` sets the
+first number (the second is 10 points lower), 0 turns the check off; `mp-state` has its own property,
+`-Djmc.mpstate.maxHeapPercent`. One execution that fills the heap alone is not stopped, and in a JVM that does not
+collect on request (`-XX:+DisableExplicitGC`) garbage counts as in use. The workers of a split check (`--split`) turn
+this check off: each is a JVM of its own and reports a full heap as a failure of its item.
 
 A check under `jmt` or `jmt-blocked` is "incomplete" as well if a read that was to take a value written by another thread
 had to wait until that thread had written the object to the field, with the reason `the strategy jmt made a read wait for an object
@@ -367,7 +433,24 @@ array element that nothing has written before, such as `a[0]++` on a new array. 
 They refuse a program that takes a lock, because the estimate would be wrong. Monitors, updates of atomic variables and
 changes of concurrent collections take one.
 
-`random`, `pct` and `fair-pct` have no events for array elements and do not say so: they do not switch threads there.
+`random`, `pct` and `fair-pct` have no events for array elements: they do not switch threads there. A race on an element is
+found only if another event, such as the read of a field, lies between the load and the store. If an execution
+shows two threads that use the same element with nothing between them that puts them in order, and one of them writes it,
+the result names this as a limit (`JmcModelCheckerReport.getLimits()`): the program has a race on an element, and the check
+does not show all that can come of it. An array that is used under a lock, or that main fills before it starts the threads
+or reads after `join`, gives no limit. A second
+limit names code in which JMC does not see all accesses: an enum that calls a method such as `System.arraycopy`, `clone` or
+`Arrays.fill` with an array, an enum that shares an element with another thread (JMC sees no lock in the code of an enum),
+and a method that is too large for the added code. A class with a finalizer has a limit of its own. Nothing is said about
+an array that a library uses, for example in `InputStream.read`, about an enum with `readValues=true`, or with the
+instrumentation level `sync_points_only`; and of one array only the last 256 separate ranges of accesses are compared. Two threads
+whose order comes only from `Thread.isAlive()`, from `getState()`, or from a lock that is taken in code that JMC does not
+see get the limit although they do not race. `pct` switches threads at a few places only, so it needs more executions to show
+the race. The search compares each access with at most these 256 ranges, so it takes about a microsecond for each access, whatever
+the size of the array; a program that does little else can take several times as long.
+
+To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option
+gives `random` more places to switch threads, so it can need many more executions to find other bugs; `pct` suffers less.
 
 ## Programs that do not repeat an execution
 
@@ -466,7 +549,8 @@ does not record: an access through `null` whose exception the program catches.
 ## Random numbers
 
 A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
-on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The strategies `trust`, `must`, `jmt`
+on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The seed of a check that you have
+stored with an earlier version of JMC can lead to a different execution with this one. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
 `REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
 `JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
@@ -509,6 +593,15 @@ know that two such calls of different threads depend on each other:
 So protect such an object with a lock that JMC models, or use a class that it replaces.
 
 ## Instrumented code outside a check
+
+Only one check runs at a time in a JVM. A check whose caller has given it up can still run, for example after a time limit
+of JUnit with `threadMode = SEPARATE_THREAD` or after `assertTimeoutPreemptively`. The next check then waits up to 10
+seconds for it (`jmc.reset.threadWaitMillis`), and is refused with "not supported: a check while another one runs in this JVM" if it has not ended.
+So are all later ones while it runs, which can be until the end of the JVM. The report of the check that still runs names
+each such attempt as a limit, whether the other check then ran or was refused. The limit does not matter unless the program
+of the running check has started the thread that tried. Give such tests a JVM of their own, or limit
+the check itself (`timeout` of the configuration). A program that starts a check on one of its
+threads that JMC controls fails its own check.
 
 A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
 input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.

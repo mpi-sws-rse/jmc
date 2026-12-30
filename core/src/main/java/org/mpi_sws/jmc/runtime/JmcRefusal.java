@@ -146,6 +146,29 @@ public final class JmcRefusal {
     }
 
     /**
+     * The one place where a refusal enters the record of a check. The first one stays. A cutoff run is told before
+     * another thread can see the record.
+     *
+     * @return whether it is the first
+     */
+    private static boolean enter(Run check, Refusal refusal) {
+        if (check == run) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteRefusal(refusal.message());
+        }
+        return check.refused.compareAndSet(null, refusal);
+    }
+
+    /**
+     * Tells a cutoff run that JMC cannot answer the calling task, which gets an exception that the program can catch.
+     * Nothing is told for a task past its end or a thread of an earlier check. Never throws.
+     */
+    static void tellTheRun(String message) {
+        if (run != null && !Generation.isLeftover() && !JmcRuntime.isPastItsEnd()) {
+            org.mpi_sws.jmc.strategies.mp.ApiCallers.noteRefusal(message);
+        }
+    }
+
+    /**
      * Records that a class is loaded without instrumentation. Called by the agent, on any thread,
      * inside or outside a check; nothing is thrown, because the JVM ignores what a class
      * transformer throws.
@@ -304,7 +327,7 @@ public final class JmcRefusal {
             // and the check would report it.
             JmcRuntime.rethrowIfCutShort();
         } else {
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            enter(current, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
     }
@@ -366,6 +389,12 @@ public final class JmcRefusal {
         throw new UnsupportedOperationException(name);
     }
 
+    /** Whether the calling thread runs the check or a task of it; refuses nothing. */
+    static boolean isOfTheCheck() {
+        Run current = run;
+        return current != null && (Thread.currentThread() == current.checker || Generation.isKnownThread());
+    }
+
     /**
      * Refuses a call of the runtime by a thread that runs no task, for example a thread of the JDK or of
      * a library that calls a function of the program. The runtime would take it for the task whose turn
@@ -400,7 +429,7 @@ public final class JmcRefusal {
                         + " \""
                         + caller.getName()
                         + "\")";
-        if (current.refused.compareAndSet(null, new Refusal(message, null, null))) {
+        if (enter(current, new Refusal(message, null, null))) {
             sayNow(message);
         }
         goOnPlainly(current, message);
@@ -526,7 +555,7 @@ public final class JmcRefusal {
         Generation.exitIfLeftover();
         current.leavesWork = true;
         if (!JmcRuntime.isPastItsEnd()
-                && current.refused.compareAndSet(null, new Refusal(DIVIDED, null, null))) {
+                && enter(current, new Refusal(DIVIDED, null, null))) {
             sayNow(DIVIDED);
         }
         if (part == Part.HELPS && plain) {
@@ -603,7 +632,7 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
         }
         return refusal;
     }
@@ -941,7 +970,7 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null) {
             Generation.exitIfLeftover();
-            current.refused.compareAndSet(null, new Refusal(message, null, null));
+            enter(current, new Refusal(message, null, null));
         }
     }
 
