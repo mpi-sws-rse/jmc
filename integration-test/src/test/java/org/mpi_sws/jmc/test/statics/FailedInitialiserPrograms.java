@@ -972,8 +972,8 @@ abstract class FailedInitialiserPrograms {
 
     /**
      * Holds back a thread of execution 1 until a later execution, the test or the time lets it go
-     * on, and has it then use a class. The agent leaves it as it is: it reports no event, which would end the thread,
-     * and its waits are those of the JDK.
+     * on, and has it then use a class. The agent leaves it as it is: it reports no event, which
+     * would end the thread, and its waits are those of the JDK.
      */
     @JmcIgnoreInstrumentation
     static final class LeftBehind {

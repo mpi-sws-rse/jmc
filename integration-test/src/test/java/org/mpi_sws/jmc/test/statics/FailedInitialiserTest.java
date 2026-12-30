@@ -349,7 +349,12 @@ public class FailedInitialiserTest {
     /**
      * The thread that execution 1 leaves behind ends while the check waits for it before execution
      * 2. In its clean-up it is the first to use a class; JMC ends it at the first event of the
-     * initialiser, and the class is unusable in the JVM.
+     * initialiser, and the class is unusable in the JVM. Execution 2 uses it and gets an error that
+     * the program does not have in Java; the check reports the refusal, which came first.
+     *
+     * <p>The thread goes on 2 seconds after the start, and the check waits 10 seconds for it. If it
+     * is faster than the check, the class breaks at the end of execution 1, with the same result.
+     * That the class stays unusable after the check is not intended: a later check cannot use it.
      */
     @Test
     void initialiserDuringTheWaitForTheThread() {
@@ -359,14 +364,18 @@ public class FailedInitialiserTest {
         assertEquals(
                 checkCannotGoOnAfterAStop(FailedInitialiserPrograms.UsedDuringTheWait.class),
                 refusalIn(
-                        1,
+                        2,
                         "random",
                         List.of(0),
                         () -> {
                             if (behind.isNew()) {
                                 behind.finishLater();
                             }
-                            return FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                            int ended = FailedInitialiserPrograms.leavesAThreadBehind(behind);
+                            if (ended == 1) {
+                                FailedInitialiserPrograms.UsedDuringTheWait.use();
+                            }
+                            return ended;
                         }));
         assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedDuringTheWait::use);
     }
@@ -374,6 +383,9 @@ public class FailedInitialiserTest {
     /**
      * As the test before, but the thread is one of an earlier check, and the next one waits for it.
      * That check does not use the class, and nothing is refused.
+     *
+     * <p>The next check waits 10 seconds for the thread, which goes on after 2 seconds. That the
+     * class stays unusable after the checks is not intended: a later check cannot use it.
      */
     @Test
     void initialiserDuringTheWaitForAThreadOfAnEarlierCheck() throws JmcCheckerException {
