@@ -2,6 +2,7 @@ package org.mpi_sws.jmc.test.jmt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -59,5 +60,36 @@ public class JmtBoundEndsTheCheckTest {
         JmcModelCheckerReport report = check("jmt-well-behaved", 2);
         assertNull(report.getIncomplete());
         assertEquals(2, report.getTotalIterations());
+    }
+
+    /**
+     * The variants whose bound counts runs and not executions: there is a smallest bound that
+     * leaves nothing. Every smaller bound ends the exploration and says so, and the bound
+     * itself and the next one give the complete result. The number of runs is not fixed here;
+     * for this program, which has only accesses of volatile fields, it is the number of
+     * executions.
+     */
+    @Test
+    public void theSmallestBoundThatLeavesNothingIsExact() throws Exception {
+        for (String strategy : new String[] {"jmt", "jmt-blocked"}) {
+            int bound = 1;
+            while (check(strategy, bound).getIncomplete() != null) {
+                assertEquals(
+                        "the bound of "
+                                + bound
+                                + (bound == 1 ? " iteration" : " iterations")
+                                + " ended the exploration",
+                        check(strategy, bound).getIncomplete(),
+                        strategy);
+                bound++;
+                assertTrue(bound <= 20, strategy + ": no bound up to 20 leaves nothing");
+            }
+            assertTrue(bound >= 2, strategy);
+            for (int enough : new int[] {bound, bound + 1}) {
+                JmcModelCheckerReport report = check(strategy, enough);
+                assertNull(report.getIncomplete(), strategy + " " + enough);
+                assertEquals(2, report.getTotalIterations(), strategy + " " + enough);
+            }
+        }
     }
 }
