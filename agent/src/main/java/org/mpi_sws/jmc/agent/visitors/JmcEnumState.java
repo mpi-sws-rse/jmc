@@ -1,0 +1,219 @@
+package org.mpi_sws.jmc.agent.visitors;
+
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * Adds a call before every access to state of an enum constant that can change, so that a check
+ * in which such state is used ends as not supported and names the enum and the field.
+ *
+ * <p>An enum constant is one object for the whole JVM: it is not created again in every
+ * execution, and the agent does not set its fields again. What one execution writes to a field
+ * of a constant, or to an object that the constant holds, the next execution reads. The state of
+ * a constant that can change is an instance field of an enum inside the instrumented packages
+ * that is not final, or a final one whose type is not a primitive type, {@code String}, a class
+ * that wraps a primitive type, or an enum. The class of a constant with a body counts as an enum.
+ *
+ * <p>The call stands before the instruction that reads or writes the field, in the enum itself
+ * and in every class that goes through the agent's transformation. It is left out in the
+ * constructors and the static initializer of an enum: they run once, when the JVM makes the
+ * constants. The call changes neither the operand stack nor the local variables, so the stack
+ * map frames of the class stay valid.
+ *
+ * <p>Limits: an access by reflection or through a handle, an access in a class that the agent
+ * does not transform, a field of an enum outside the instrumented packages, and state that a
+ * constant keeps elsewhere, for example in a static map, are not seen.
+ */
+final class JmcEnumState {
+
+    private static final String RUNTIME = "org/mpi_sws/jmc/runtime/JmcRefusal";
+
+    private static final Set<String> VALUES =
+            Set.of(
+                    "Ljava/lang/String;",
+                    "Ljava/lang/Boolean;",
+                    "Ljava/lang/Byte;",
+                    "Ljava/lang/Character;",
+                    "Ljava/lang/Short;",
+                    "Ljava/lang/Integer;",
+                    "Ljava/lang/Long;",
+                    "Ljava/lang/Float;",
+                    "Ljava/lang/Double;");
+
+    /** What the class needs of a class file. */
+    private static final class Info {
+        boolean isEnum;
+        String superName;
+        /** The instance fields, each with its descriptor if it is final, else the empty text. */
+        final Map<String, String> fields = new HashMap<>();
+    }
+
+    private final ClassLoader loader;
+    private final Predicate<String> inScope;
+
+    /** The class files read so far; a class that could not be read has an empty entry. */
+    private final Map<String, Info> infos = new HashMap<>();
+
+    private boolean added;
+
+    private JmcEnumState(ClassLoader loader, Predicate<String> inScope) {
+        this.loader = loader;
+        this.inScope = inScope;
+    }
+
+    /**
+     * Adds the calls to a class.
+     *
+     * @param classFile the class file
+     * @param loader the loader that defines the class, or {@code null} for the bootstrap loader
+     * @param inScope whether the agent instruments the class with a given name (with dots)
+     * @return the class file with the calls, or {@code classFile} itself if it needs none
+     */
+    static byte[] addCalls(byte[] classFile, ClassLoader loader, Predicate<String> inScope) {
+        JmcEnumState state = new JmcEnumState(loader, inScope);
+        ClassReader reader = new ClassReader(classFile);
+        state.infos.put(reader.getClassName(), read(reader));
+        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        reader.accept(state.visitor(writer, reader.getClassName()), 0);
+        return state.added ? writer.toByteArray() : classFile;
+    }
+
+    private ClassVisitor visitor(ClassVisitor next, String className) {
+        boolean inEnum = infos.get(className).isEnum;
+        return new ClassVisitor(Opcodes.ASM9, next) {
+            @Override
+            public MethodVisitor visitMethod(
+                    int access,
+                    String name,
+                    String descriptor,
+                    String signature,
+                    String[] exceptions) {
+                MethodVisitor mv =
+                        super.visitMethod(access, name, descriptor, signature, exceptions);
+                if (mv == null || inEnum && (name.equals("<init>") || name.equals("<clinit>"))) {
+                    return mv;
+                }
+                return new MethodVisitor(Opcodes.ASM9, mv) {
+                    @Override
+                    public void visitFieldInsn(
+                            int opcode, String owner, String field, String fieldDescriptor) {
+                        if (opcode == Opcodes.GETFIELD || opcode == Opcodes.PUTFIELD) {
+                            String[] found = changeable(owner, field);
+                            if (found != null) {
+                                added = true;
+                                super.visitLdcInsn(found[0].replace('/', '.'));
+                                super.visitLdcInsn(field);
+                                super.visitLdcInsn(found[1]);
+                                super.visitMethodInsn(
+                                        Opcodes.INVOKESTATIC,
+                                        RUNTIME,
+                                        "enumStateUsed",
+                                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                                        false);
+                            }
+                        }
+                        super.visitFieldInsn(opcode, owner, field, fieldDescriptor);
+                    }
+                };
+            }
+        };
+    }
+
+    /**
+     * Looks a field up from the class that an instruction names.
+     *
+     * @return the enum that declares the field and why the field can change, or {@code null} if
+     *     no enum inside the instrumented packages declares it or it cannot change
+     */
+    private String[] changeable(String owner, String field) {
+        String type = owner;
+        for (int depth = 0; type != null && depth < 64 && !type.startsWith("["); depth++) {
+            if (!inScope.test(type.replace('/', '.'))) {
+                return null;
+            }
+            Info info = info(type);
+            String descriptor = info.fields.get(field);
+            if (descriptor != null) {
+                if (!info.isEnum) {
+                    return null;
+                }
+                if (descriptor.isEmpty()) {
+                    return new String[] {type, "it is not final"};
+                }
+                if (isValue(descriptor)) {
+                    return null;
+                }
+                return new String[] {
+                    type, "its type " + typeName(descriptor) + " can be changed"
+                };
+            }
+            type = info.superName;
+        }
+        return null;
+    }
+
+    private boolean isValue(String descriptor) {
+        if (descriptor.length() == 1 || VALUES.contains(descriptor)) {
+            return true;
+        }
+        if (descriptor.startsWith("[")) {
+            return false;
+        }
+        return info(descriptor.substring(1, descriptor.length() - 1)).isEnum;
+    }
+
+    private static String typeName(String descriptor) {
+        return org.objectweb.asm.Type.getType(descriptor).getClassName();
+    }
+
+    private Info info(String type) {
+        return infos.computeIfAbsent(type, this::readFile);
+    }
+
+    private Info readFile(String type) {
+        String file = type + ".class";
+        try (InputStream in =
+                loader == null
+                        ? ClassLoader.getSystemResourceAsStream(file)
+                        : loader.getResourceAsStream(file)) {
+            return in == null ? new Info() : read(new ClassReader(in));
+        } catch (Throwable e) {
+            // Not readable, or a loader of the program that throws: taken as not an enum.
+            return new Info();
+        }
+    }
+
+    private static Info read(ClassReader reader) {
+        Info info = new Info();
+        info.isEnum = (reader.getAccess() & Opcodes.ACC_ENUM) != 0;
+        info.superName = reader.getSuperName();
+        reader.accept(
+                new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public FieldVisitor visitField(
+                            int access,
+                            String name,
+                            String descriptor,
+                            String signature,
+                            Object value) {
+                        if ((access & Opcodes.ACC_STATIC) == 0) {
+                            info.fields.put(
+                                    name, (access & Opcodes.ACC_FINAL) != 0 ? descriptor : "");
+                        }
+                        return null;
+                    }
+                },
+                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return info;
+    }
+}

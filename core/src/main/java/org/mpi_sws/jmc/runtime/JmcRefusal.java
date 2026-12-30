@@ -541,6 +541,30 @@ public final class JmcRefusal {
     }
 
     /**
+     * Called before an access to a field of an enum constant that can change, inside the
+     * instrumented packages: the check ends as not supported. An enum constant is one object
+     * for the whole JVM, so what one execution writes there the next one reads.
+     *
+     * @param type the name of the enum that declares the field
+     * @param field the name of the field
+     * @param why why the field can change
+     */
+    public static void enumStateUsed(String type, String field, String why) {
+        Run current = run;
+        if (current != null && current.refused.get() == null) {
+            record(
+                    "enum "
+                            + type
+                            + " has the field "
+                            + field
+                            + " that can change ("
+                            + why
+                            + "): an enum constant is not created again in every execution, so"
+                            + " a change in one execution is seen by the next");
+        }
+    }
+
+    /**
      * Like {@link #record}, for a check that cannot go on for another reason than an operation that
      * is not supported.
      *

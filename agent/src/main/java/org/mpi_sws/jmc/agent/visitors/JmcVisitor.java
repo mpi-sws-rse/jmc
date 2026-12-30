@@ -195,6 +195,25 @@ public class JmcVisitor {
             ClassLoader loader,
             Predicate<String> inScope,
             Function<String, Class<?>> loaded) {
+        return transformWithEnumState(
+                JmcEnumState.addCalls(classFileBuffer, loader, inScope),
+                level,
+                readValues,
+                managedStatics,
+                loader,
+                inScope,
+                loaded);
+    }
+
+    /** The transformation of a class that has the calls of {@link JmcEnumState}. */
+    private static byte[] transformWithEnumState(
+            byte[] classFileBuffer,
+            InstrumentationLevel level,
+            boolean readValues,
+            boolean managedStatics,
+            ClassLoader loader,
+            Predicate<String> inScope,
+            Function<String, Class<?>> loaded) {
         ClassHierarchy hierarchy =
                 new ClassHierarchy(new ClassReader(classFileBuffer), loader, inScope, loaded);
 
