@@ -222,6 +222,7 @@ public class CreatedObjectsTest {
                             holder.value = vector.iterator();
                             holder.value = vector.elements();
                             holder.value = vector.spliterator();
+                            holder.value = vector.clone();
                             CopyOnWriteArrayList<Integer> list = new CopyOnWriteArrayList<>(List.of(1, 2));
                             list.add(3);
                             list.addIfAbsent(4);
@@ -230,9 +231,22 @@ public class CreatedObjectsTest {
                             holder.value = list.iterator();
                             holder.value = list.listIterator(1);
                             holder.value = list.spliterator();
+                            holder.value = list.clone();
                         });
         assertEquals(Set.of(), names.unknown);
         assertEquals(Set.of(), names.unknownValues);
+    }
+
+    /** An array that a list already has, and stores again or gives to its clone, is not created then. */
+    @Test
+    void anArrayOfAnOlderListIsNotNew() throws Exception {
+        CopyOnWriteArrayList<Integer> older = new CopyOnWriteArrayList<>(List.of(1, 2));
+        CreatedNames names =
+                run(() -> {
+                            older.set(0, 1);
+                            older.clone();
+                        });
+        assertEquals(Set.of("[Ljava.lang.Object;"), names.unknownValues);
     }
 
     private static int sum(Iterable<Integer> numbers) {
