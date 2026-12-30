@@ -112,9 +112,10 @@ public class PremainInstrumentor implements ClassFileTransformer {
      * @param protectionDomain the protection domain of the class being defined or redefined
      * @param classFileBuffer the input byte buffer in class file format - must not be modified
      * @return the transformed class file, or an unchanged copy if the class is out of scope; a
-     *     class annotated to be ignored, an enum and a class with a finalizer are returned
-     *     unchanged without managed static initialization, and with only the calls of {@link
-     *     JmcVisitor#staticUseCalls} added with it
+     *     class annotated to be ignored is returned unchanged; an enum and a class with a
+     *     finalizer get only the calls that note accesses to array elements and to state of enum
+     *     constants, and with managed static initialization those of {@link
+     *     JmcVisitor#staticUseCalls}
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not

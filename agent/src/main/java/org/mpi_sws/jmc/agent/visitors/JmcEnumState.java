@@ -15,7 +15,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 /**
- * Adds a call before every access to state of an enum constant that can change, so that a check
+ * Adds a call at every access to state of an enum constant that can change, so that a check
  * in which such state is used ends as not supported and names the enum and the field.
  *
  * <p>An enum constant is one object for the whole JVM: it is not created again in every
@@ -28,21 +28,23 @@ import java.util.function.Predicate;
  * field of another type the runtime looks at the object ({@code JmcRefusal.enumStateRead}),
  * except for the JDK's types for threads, locks, atomic values, executors and concurrent
  * collections, whose objects are always state.
- * The class of a constant with a body counts as an enum.
+ * The class of a constant with a body counts as an enum: a class inside the instrumented
+ * packages whose superclass is an enum.
  *
  * <p>The call stands before the instruction that reads or writes a field that is not final or
  * is of such a type of the JDK, and after the instruction that reads another final one, with
  * the object that was read, in the enum
  * itself and in every class that goes through the agent's transformation. It is left out in the
  * constructors and the static initializer of an enum: they run once, when the JVM makes the
- * constants. For the code that they call, the static initializer of an enum with such a field
+ * constants. For the code that they call, the static initializer of an enum
  * tells the runtime when it begins and ends, and the runtime leaves out an access made in
  * between by the same thread. The calls change neither the operand stack nor the local
  * variables of the code around them, so the stack map frames of the class stay valid.
  *
  * <p>Limits: an access by reflection or through a handle, an access in a class that the agent
- * does not transform, a field of an enum outside the instrumented packages, and state that a
- * constant keeps elsewhere, for example in a static map, are not seen.
+ * does not transform, a field of an enum outside the instrumented packages, a field of an enum
+ * whose class file the loader of the class that uses it does not give as a resource, and state
+ * that a constant keeps elsewhere, for example in a static map, are not seen.
  */
 final class JmcEnumState {
 
@@ -120,12 +122,9 @@ final class JmcEnumState {
 
     private ClassVisitor visitor(ClassVisitor next, String className) {
         Info own = infos.get(className);
-        boolean inEnum = own.isEnum;
-        boolean brackets = false;
-        for (String descriptor : own.fields.values()) {
-            brackets |= inEnum && (descriptor.isEmpty() || !isValue(descriptor));
-        }
-        boolean bracketsInitializer = brackets;
+        boolean inEnum = isEnum(className);
+        // Also an enum without such a field: its constructors can use the state of another.
+        boolean bracketsInitializer = inEnum;
         return new ClassVisitor(Opcodes.ASM9, next) {
             @Override
             public void visit(
@@ -274,7 +273,7 @@ final class JmcEnumState {
             Info info = info(type);
             String descriptor = info.fields.get(field);
             if (descriptor != null) {
-                if (!info.isEnum) {
+                if (!isEnum(type)) {
                     return null;
                 }
                 if (descriptor.isEmpty()) {
@@ -298,7 +297,23 @@ final class JmcEnumState {
         if (descriptor.startsWith("[")) {
             return false;
         }
-        return info(descriptor.substring(1, descriptor.length() - 1)).isEnum;
+        return isEnum(descriptor.substring(1, descriptor.length() - 1));
+    }
+
+    /**
+     * Whether a class is an enum or the class of an enum constant. Not every compiler marks
+     * the class of a constant as an enum, so its superclasses are looked at as well.
+     */
+    private boolean isEnum(String type) {
+        String current = type;
+        for (int depth = 0; current != null && depth < 64; depth++) {
+            Info info = info(current);
+            if (info.isEnum) {
+                return true;
+            }
+            current = info.superName;
+        }
+        return false;
     }
 
     /**

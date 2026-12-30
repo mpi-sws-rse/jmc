@@ -554,9 +554,10 @@ public final class JmcRefusal {
     }
 
     /**
-     * Called when the static initializer of an enum ends, also with a throwable. A second call
-     * for one beginning changes nothing: code that follows the first call can throw into the
-     * handler that calls this again.
+     * Called when the static initializer of an enum ends, also with a throwable. Code that
+     * follows the first call can throw into the handler that calls this again: the second call
+     * changes nothing if no other initializer of an enum runs around this one, and else ends
+     * that one early, so that an access made in its rest is reported.
      */
     public static void enumInitializerEnds() {
         int[] depth = ENUM_INITIALIZERS.get();
@@ -660,24 +661,28 @@ public final class JmcRefusal {
         if (c.isHidden() && c.isSynthetic() && c.getDeclaredFields().length == 0) {
             return true;
         }
-        if (depth < 4 && c.getName().startsWith("java.util.ImmutableCollections$")) {
-            Iterable<?> parts =
-                    value instanceof java.util.Map
-                            ? ((java.util.Map<?, ?>) value).entrySet()
-                            : (Iterable<?>) value;
-            for (Object part : parts) {
-                if (part instanceof java.util.Map.Entry) {
-                    java.util.Map.Entry<?, ?> entry = (java.util.Map.Entry<?, ?>) part;
-                    if (!isValue(entry.getKey(), depth + 1)
-                            || !isValue(entry.getValue(), depth + 1)) {
-                        return false;
-                    }
-                } else if (!isValue(part, depth + 1)) {
+        if (depth >= 4 || !c.getName().startsWith("java.util.ImmutableCollections$")) {
+            return false;
+        }
+        if (value instanceof java.util.Map) {
+            // Only here is an entry looked into: elsewhere an entry can be changed itself.
+            for (java.util.Map.Entry<?, ?> entry : ((java.util.Map<?, ?>) value).entrySet()) {
+                if (!isValue(entry.getKey(), depth + 1)
+                        || !isValue(entry.getValue(), depth + 1)) {
                     return false;
                 }
             }
             return true;
         }
+        if (value instanceof java.util.Collection) {
+            for (Object part : (java.util.Collection<?>) value) {
+                if (!isValue(part, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // An iterator of such a collection, for example, has a position.
         return false;
     }
 

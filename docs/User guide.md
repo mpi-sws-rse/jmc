@@ -351,9 +351,11 @@ of these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a
 class `BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it,
 and a list, set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection
 that can be changed and an object of a class of the program are taken as state, also if the program only reads
-them. The message names the enum and the field. Keep such state in an object that the
-program makes in every execution. What the static initialiser of the enum does to its constants, also through the
-methods it calls, is not refused: it happens once, as in Java. Not noticed: an access by reflection, one in a class marked
+them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread` or
+`ThreadLocal` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
+an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
+thread, also through the methods it calls, is not refused: it happens once, as in Java; what another thread does in
+that time is refused. Not noticed: an access by reflection, through a `VarHandle` or a field updater, one in a class marked
 `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static map of the enum; there the next execution reads what the last one wrote.
 

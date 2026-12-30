@@ -35,7 +35,8 @@ public class JmcVisitor {
      *
      * @param classFileBuffer the input class file as a byte array
      * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
-     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
+     *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
+     *     ({@link JmcEnumState}) are noted
      * @see #transform(byte[], InstrumentationLevel)
      */
     public static byte[] transform(byte[] classFileBuffer) {
@@ -78,7 +79,8 @@ public class JmcVisitor {
      * @param classFileBuffer the input class file as a byte array
      * @param level the instrumentation level controlling which visitors are applied
      * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
-     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
+     *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
+     *     ({@link JmcEnumState}) are noted
      */
     public static byte[] transform(byte[] classFileBuffer, InstrumentationLevel level) {
         return transform(classFileBuffer, level, false);
@@ -95,7 +97,8 @@ public class JmcVisitor {
      * @param level the instrumentation level controlling which visitors are applied
      * @param readValues whether field reads take their values from the scheduling strategy
      * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
-     *     accesses to array elements are noted ({@link JmcUntrackedArrays})
+     *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
+     *     ({@link JmcEnumState}) are noted
      */
     public static byte[] transform(
             byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
@@ -184,8 +187,9 @@ public class JmcVisitor {
      * @param loaded the loaded class with a given name (with dots) that {@code loader} sees, or
      *     {@code null} if there is none; it must not load a class
      * @return the transformed bytes; for an enum or a class with a finalizer those where only the
-     *     accesses to array elements are noted ({@link JmcUntrackedArrays}), with {@code
-     *     managedStatics} also with the calls of {@link #staticUseCalls}
+     *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
+     *     ({@link JmcEnumState}) are noted, with {@code managedStatics} also with the calls of
+     *     {@link #staticUseCalls}
      */
     public static byte[] transform(
             byte[] classFileBuffer,
@@ -305,8 +309,8 @@ public class JmcVisitor {
 
     /**
      * Tells whether the last transformation by the calling thread was of a class that gets no
-     * instrumentation besides the calls that initialize the classes it uses: an enum or a class
-     * with a finalizer. Clears the answer.
+     * instrumentation besides the calls that initialize the classes it uses and those for state
+     * of enum constants: an enum or a class with a finalizer. Clears the answer.
      *
      * @return whether the class got at most those calls
      */
