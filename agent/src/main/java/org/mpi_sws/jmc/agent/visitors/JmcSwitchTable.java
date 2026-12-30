@@ -94,9 +94,9 @@ final class JmcSwitchTable {
 
     /**
      * Lets the static initializer of such a class tell the runtime when it begins and ends, and
-     * when it ends with a throwable, and changes nothing else. A strategy that follows these two calls gives
-     * no other thread the turn between them, which matters if the initializer is the first use
-     * of an enum whose own initializer makes events.
+     * when it ends with a throwable, and changes nothing else. A strategy that follows these
+     * calls gives no other thread the turn between them, which matters if the initializer is
+     * the first use of an enum whose own initializer makes events.
      *
      * @param classFile a class for which {@link #is} holds
      * @return the class with the two calls
