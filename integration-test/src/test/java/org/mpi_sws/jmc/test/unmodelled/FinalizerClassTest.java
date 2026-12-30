@@ -37,8 +37,6 @@ public class FinalizerClassTest {
         protected void finalize() {}
     }
 
-    private static final WithFinalizer BEFORE = new WithFinalizer();
-
     private static final String REASON =
             "the code of the class " + WithFinalizer.class.getName() + " is not tracked, because it has a finalizer";
 
@@ -63,7 +61,8 @@ public class FinalizerClassTest {
     @ValueSource(strings = {"random", "pct", "trust"})
     void aCheckThatUsesTheClassIsIncomplete(String strategy) throws JmcCheckerException {
         assertEquals(REASON, incomplete(strategy, () -> twice(new WithFinalizer()::add)));
-        assertEquals(REASON, incomplete(strategy, () -> twice(BEFORE::add)));
+        WithFinalizer before = new WithFinalizer();
+        assertEquals(REASON, incomplete(strategy, () -> twice(before::add)));
     }
 
     @ParameterizedTest
