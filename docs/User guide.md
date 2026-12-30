@@ -372,9 +372,11 @@ shows two threads that use the same element with nothing between them that puts 
 the result names this as a limit (`JmcModelCheckerReport.getLimits()`): the program has a race on an element, and the check
 does not show all that can come of it. An array that is used under a lock, or that main fills before it starts the threads
 or reads after `join`, gives no limit. A second
-limit names code in which JMC does not see all accesses: an enum or a class with a finalizer that calls a method such as
-`System.arraycopy`, `clone` or `Arrays.fill` with an array, and a method that is too large for the added code. JMC leaves
-the calls in these classes as they are. `pct` switches threads at a few places only, so it needs more executions to show
+limit names code in which JMC does not see all accesses: an enum that calls a method such as `System.arraycopy`, `clone` or
+`Arrays.fill` with an array, an enum that shares an element with another thread (JMC sees no lock in the code of an enum),
+and a method that is too large for the added code. A class with a finalizer has a limit of its own. Nothing is said about
+an array that a library uses, for example in `InputStream.read`, or about an enum with `readValues=true`. Two threads
+whose order comes only from `Thread.isAlive()` or `getState()` get the limit although they do not race. `pct` switches threads at a few places only, so it needs more executions to show
 the race.
 
 To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option

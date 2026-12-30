@@ -248,7 +248,7 @@ public class JmcVisitor {
 
         if (enumVisitor.isEnum()) {
             ONLY_CALLS.set(true);
-            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy, true);
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 
@@ -261,7 +261,8 @@ public class JmcVisitor {
         if (finalizerVisitor.hasFinalizer()) {
             ONLY_CALLS.set(true);
             byte[] noted =
-                    JmcFinalizerClass.note(JmcUntrackedArrays.note(classFileBuffer, level, hierarchy));
+                    JmcFinalizerClass.note(
+                            JmcUntrackedArrays.note(classFileBuffer, level, hierarchy, false));
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 

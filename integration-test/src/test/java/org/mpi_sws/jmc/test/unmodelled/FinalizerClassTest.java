@@ -43,8 +43,10 @@ public class FinalizerClassTest {
         protected void finalize() {}
     }
 
-    private static final String REASON =
-            "the code of the class " + WithFinalizer.class.getName() + " is not tracked, because it has a finalizer";
+    /** A method: a test class with a static initializer cannot run with managed static initialization. */
+    private static String reason() {
+        return "the code of the class " + WithFinalizer.class.getName() + " is not tracked, because it has a finalizer";
+    }
 
     private static void twice(Runnable add) {
         Thread other = new Thread(add);
@@ -67,8 +69,8 @@ public class FinalizerClassTest {
     private static void says(boolean used, String strategy, JmcFunctionalTestTarget.Target program)
             throws JmcCheckerException {
         JmcModelCheckerReport report = check(strategy, program);
-        assertEquals(used, report.getLimits().contains(REASON), report.getLimits().toString());
-        assertEquals(used && strategy.equals("trust") ? REASON : null, report.getIncomplete());
+        assertEquals(used, report.getLimits().contains(reason()), report.getLimits().toString());
+        assertEquals(used && strategy.equals("trust") ? reason() : null, report.getIncomplete());
     }
 
     @ParameterizedTest

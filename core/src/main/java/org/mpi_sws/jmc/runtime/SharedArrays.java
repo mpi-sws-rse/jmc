@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Looks for races on elements of arrays, for a strategy that gets no events for them: it does not switch tasks
@@ -36,6 +37,9 @@ final class SharedArrays {
     static final String UNSEEN =
             "JMC does not see all accesses to arrays in some code, so a race on an element there is not covered: ";
 
+    /** How many of the last ranges an access can become a part of. */
+    private static final int RANGES_TO_JOIN = 8;
+
     /** How many ranges of accesses are kept for one array. */
     private static final int MOST_RANGES = 256;
 
@@ -46,7 +50,7 @@ final class SharedArrays {
     private static volatile boolean found;
 
     /** The accesses of the execution {@link #generation}. Guarded by the class, as all that follows. */
-    private static final Map<Key, Deque<Access>> SEEN = new HashMap<>();
+    private static final Map<Key, Accesses> SEEN = new HashMap<>();
 
     /** The arrays of {@link #SEEN} that nobody can reach any more: no other task can access them. */
     private static final ReferenceQueue<Object> GONE = new ReferenceQueue<>();
@@ -84,8 +88,22 @@ final class SharedArrays {
         }
     }
 
-    /** The accesses of a task to the elements from {@code from} to before {@code end}, all after {@code events} events. */
-    private record Access(long task, boolean write, int from, int end, long events) {}
+    /**
+     * The accesses of a task to the elements from {@code from} to before {@code end}, all after {@code events}
+     * events; {@code where} is the place if it is one where JMC sees nothing else, such as a lock.
+     */
+    private record Access(long task, boolean write, int from, int end, long events, String where) {}
+
+    /** The accesses to an array, the latest one last. */
+    private static final class Accesses {
+        private final Deque<Access> ranges = new ArrayDeque<>(2);
+        private final long firstTask;
+        private boolean shared;
+
+        Accesses(long firstTask) {
+            this.firstTask = firstTask;
+        }
+    }
 
     /** Called when a check begins or has ended. */
     static synchronized void look(boolean on) {
@@ -161,13 +179,23 @@ final class SharedArrays {
      * @param array the array, or {@code null}
      */
     static void access(Object array, int from, int to, boolean write) {
+        access(array, from, to, write, null);
+    }
+
+    /**
+     * As {@link #access(Object, int, int, boolean)}, in code of which JMC sees no other event.
+     *
+     * @param where the class and the method
+     */
+    static void access(Object array, int from, int to, boolean write, String where) {
         if (!looking || found || array == null) {
             return;
         }
         int end = Math.min(to, Array.getLength(array));
         Long task = from < 0 || from >= end ? null : JmcRuntime.taskOfCaller();
-        if (task != null && isRace(array, from, end, write, task)) {
-            CheckLimits.note(LIMIT);
+        String limit = task == null ? null : limit(array, new Access(task, write, from, end, 0, where));
+        if (limit != null) {
+            CheckLimits.note(limit);
         }
     }
 
@@ -176,47 +204,62 @@ final class SharedArrays {
         return looking && !found;
     }
 
-    private static synchronized boolean isRace(Object array, int from, int end, boolean write, long task) {
+    /** Keeps an access. Returns what the check says if it is in a race with an earlier one. */
+    private static synchronized String limit(Object array, Access access) {
         if (Generation.isLeftover()) {
-            return false;
+            return null;
         }
         beginExecution();
         for (Reference<?> gone = GONE.poll(); gone != null; gone = GONE.poll()) {
             SEEN.remove(gone);
         }
-        Deque<Access> seen = SEEN.get(new Key(array, null));
+        Accesses seen = SEEN.get(new Key(array, null));
         if (seen == null) {
-            seen = new ArrayDeque<>(2);
+            seen = new Accesses(access.task);
             SEEN.put(new Key(array, GONE), seen);
         }
-        long last = LAST_EVENT.getOrDefault(task, 0L);
-        int first = from;
-        int afterLast = end;
-        for (Iterator<Access> all = seen.iterator(); all.hasNext(); ) {
-            Access earlier = all.next();
-            if (earlier.task != task) {
-                if ((write || earlier.write)
+        seen.shared |= seen.firstTask != access.task;
+        if (seen.shared) {
+            long last = LAST_EVENT.getOrDefault(access.task, 0L);
+            for (Access earlier : seen.ranges) {
+                if (earlier.task != access.task
+                        && (access.write || earlier.write)
                         && last <= earlier.events
-                        && from < earlier.end
-                        && earlier.from < end) {
+                        && access.from < earlier.end
+                        && earlier.from < access.end) {
                     found = true;
-                    return true;
-                }
-            } else if (earlier.write == write) {
-                if (from <= earlier.from && earlier.end <= end) {
-                    all.remove();
-                } else if (earlier.events == events && earlier.from <= from && from <= earlier.end) {
-                    // A loop over the elements gives one range.
-                    all.remove();
-                    first = earlier.from;
-                    afterLast = Math.max(end, earlier.end);
+                    String where = access.where != null ? access.where : earlier.where;
+                    return where == null ? LIMIT : UNSEEN + where;
                 }
             }
         }
-        seen.addLast(new Access(task, write, first, afterLast, events));
-        if (seen.size() > MOST_RANGES) {
-            seen.removeFirst();
+        keep(seen.ranges, access);
+        return null;
+    }
+
+    /** Adds an access, as one range with those that it continues or repeats: a loop gives one range. */
+    private static void keep(Deque<Access> ranges, Access access) {
+        int from = access.from;
+        int end = access.end;
+        int joined = 0;
+        for (Iterator<Access> all = ranges.descendingIterator(); all.hasNext() && joined < RANGES_TO_JOIN; joined++) {
+            Access earlier = all.next();
+            if (earlier.task != access.task
+                    || earlier.write != access.write
+                    || !Objects.equals(earlier.where, access.where)) {
+                continue;
+            }
+            if (access.from <= earlier.from && earlier.end <= access.end) {
+                all.remove();
+            } else if (earlier.events == events && earlier.from <= access.end && access.from <= earlier.end) {
+                all.remove();
+                from = Math.min(from, earlier.from);
+                end = Math.max(end, earlier.end);
+            }
         }
-        return false;
+        ranges.addLast(new Access(access.task, access.write, from, end, events, access.where));
+        if (ranges.size() > MOST_RANGES) {
+            ranges.removeFirst();
+        }
     }
 }

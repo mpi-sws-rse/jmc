@@ -75,8 +75,22 @@ class SharedArrayLimitTest {
     enum Code {
         ONE;
 
+        private static final int SUM;
+
+        static {
+            int[] own = new int[9];
+            Arrays.fill(own, 1);
+            SUM = own[8];
+        }
+
         void increment(int[] a) {
             a[0]++;
+        }
+
+        void locked(int[] a) {
+            synchronized (a) {
+                a[0]++;
+            }
         }
 
         void addWide(long[] a) {
@@ -157,6 +171,29 @@ class SharedArrayLimitTest {
                         };
                 run(add, add);
             }
+            case "two loops" -> {
+                int[] b5 = new int[5];
+                run(
+                        () -> {
+                            for (int i = 2; i < 5; i++) {
+                                b5[i] = 1;
+                            }
+                            for (int i = 0; i < 3; i++) {
+                                b5[i] = 1;
+                            }
+                        },
+                        () -> field = b5[4]);
+            }
+            case "downwards" -> {
+                int[] b = new int[1000];
+                run(
+                        () -> {
+                            for (int i = 999; i >= 0; i--) {
+                                b[i] = 1;
+                            }
+                        },
+                        () -> field = b[999]);
+            }
             case "neighbours" -> {
                 Runnable sums =
                         () -> {
@@ -174,6 +211,7 @@ class SharedArrayLimitTest {
                 join(t);
             }
             case "enum" -> run(() -> Code.ONE.increment(a), () -> Code.ONE.increment(a));
+            case "enum, lock" -> run(() -> Code.ONE.locked(a), () -> Code.ONE.locked(a));
             case "enum, wide" -> {
                 long[] w = new long[1];
                 run(() -> Code.ONE.addWide(w), () -> Code.ONE.addWide(w));
@@ -301,6 +339,7 @@ class SharedArrayLimitTest {
                 pool.shutdown();
             }
             case "enum, one thread" -> {
+                field = Code.SUM;
                 Object[] o = new Object[1];
                 Code.ONE.increment(a);
                 Code.ONE.addWide(new long[1]);
@@ -324,12 +363,28 @@ class SharedArrayLimitTest {
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
         "random, field before", "random, array in a field", "random, empty block before",
-        "random, two locks", "random, with main", "random, enum", "random, 'enum, wide'", "random, 'enum, object'"
+        "random, two locks", "random, with main", "random, two loops", "random, downwards"
     })
     void shared(String strategy, String program) throws Exception {
         List<String> limits = limits(strategy, () -> program(program));
         assertEquals(1, limits.size(), limits.toString());
         assertTrue(limits.get(0).startsWith("Tasks share elements of an array"), limits.toString());
+    }
+
+    /** JMC sees no lock there, so it cannot tell a race, and names the place. */
+    @ParameterizedTest
+    @CsvSource({"enum, increment", "'enum, wide', addWide", "'enum, object', set|get", "'enum, lock', locked"})
+    void sharedInAnEnum(String program, String method) throws Exception {
+        List<String> limits = limits("random", () -> program(program));
+        assertEquals(1, limits.size(), limits.toString());
+        assertTrue(
+                limits.get(0)
+                        .matches(
+                                "JMC does not see all accesses to arrays in some code, so a race on an element there is"
+                                        + " not covered: .*SharedArrayLimitTest.Code.("
+                                        + method
+                                        + ")"),
+                limits.toString());
     }
 
     /** JMC does not see what the call does with the elements, so it names the place. */

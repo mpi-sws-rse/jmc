@@ -102,14 +102,15 @@ public final class JmcArrays {
      *
      * @param array the array
      * @param index the index
+     * @param where the class and the method
      */
-    public static void plainLoad(Object array, int index) {
-        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), false);
+    public static void plainLoad(Object array, int index, String where) {
+        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), false, where);
     }
 
     /** Precedes a store like {@link #plainLoad} a load. */
-    public static void plainStore(Object array, int index) {
-        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), true);
+    public static void plainStore(Object array, int index, String where) {
+        SharedArrays.access(array, index, (int) Math.min(Integer.MAX_VALUE, index + 1L), true, where);
     }
 
     /**
