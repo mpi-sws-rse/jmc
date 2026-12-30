@@ -402,6 +402,8 @@ void testCounter() {
 }
 ```
 
+A stored seed or schedule belongs to the version of JMC that made it. With this version, an earlier one may not repeat the same execution. Two common kinds of programs are concerned: those with a class whose constructor can give its object to other code (a call of a method is enough) before it writes a final field, because accesses to that field are now steps; and those compiled with `javac` that `switch` over an enum, also in one thread only, because the table for the `switch` no longer has steps. Other programs can differ too. JMC does not notice this: `trust` applies a stored schedule to whatever steps the program now has, so a replay can run another execution, end without the failure, or not end. The same holds after any change of the program. Until JMC reports a schedule that no longer fits, do not trust a replay that ends as completed after a change of the program or of JMC: it does not show that the bug is gone. Even without a change, a green `@JmcReplay` test does not show that the bug is gone: it is green too if a thread other than main fails in the replay (the failure is then only in the log), and under `random`, `pct`, `fair-pct` and `mp-random` if the failure was not found in the first iteration, or if the test sets no `seed`, because each run then draws a new one. Run the full check again, and store the new seed or schedule if it fails.
+
 Message-passing executions are replayed from their witness graphs with the launcher's `replay` command ([docs/conformance.md](docs/conformance.md#graph-stores-and-replay)).
 
 ## Requirements
