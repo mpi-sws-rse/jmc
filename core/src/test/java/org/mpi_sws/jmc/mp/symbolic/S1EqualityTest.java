@@ -590,6 +590,81 @@ class S1EqualityTest {
         assertEquals("-<4097-bit integer>", SymInt.of(power.negate().subtract(BigInteger.ONE)).brief());
     }
 
+    /** A number of a class of the program that behaves differently once it was given to a term. */
+    private static final class OwnNumber extends BigInteger {
+        private static final long serialVersionUID = 1;
+        private transient int calls;
+        private transient boolean given;
+
+        OwnNumber(String digits) {
+            super(digits);
+        }
+
+        private void called() {
+            if (given) {
+                calls++;
+            }
+        }
+
+        @Override
+        public int bitLength() {
+            called();
+            return super.bitLength();
+        }
+
+        @Override
+        public int signum() {
+            called();
+            return super.signum();
+        }
+
+        @Override
+        public byte[] toByteArray() {
+            called();
+            return super.toByteArray();
+        }
+
+        @Override
+        public int hashCode() {
+            called();
+            return super.hashCode();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            called();
+            return super.equals(other);
+        }
+
+        @Override
+        public String toString() {
+            called();
+            return given ? "9".repeat(10_000) : super.toString();
+        }
+    }
+
+    /** A term copies a number of a class of the program, and calls no method of that class later. */
+    @Test
+    void numberOfAnotherClass_isCopied() {
+        for (String digits : List.of("7", "-7", "0", "-340282366920938463463374607431768211456")) {
+            OwnNumber number = new OwnNumber(digits);
+            SymInt x = SymInt.variable("x");
+            List<SymInt> terms = List.of(SymInt.of(number), x.times(number), SymInt.of(3).times(number));
+            number.given = true;
+            BigInteger plain = new BigInteger(digits);
+            List<SymInt> expected = List.of(SymInt.of(plain), x.times(plain), SymInt.of(3).times(plain));
+            for (int i = 0; i < terms.size(); i++) {
+                assertEquals(expected.get(i), terms.get(i));
+                assertEquals(terms.get(i), expected.get(i));
+                assertEquals(expected.get(i).hashCode(), terms.get(i).hashCode());
+                assertEquals(expected.get(i).toString(), terms.get(i).toString());
+                assertEquals(expected.get(i).text(), terms.get(i).text());
+                assertEquals(BigInteger.class, terms.get(i).value().getClass());
+            }
+            assertEquals(0, number.calls, digits);
+        }
+    }
+
     /** To write one of these numbers takes about half a minute. */
     @Test
     void brief_ofHugeNumbers_isImmediate() {

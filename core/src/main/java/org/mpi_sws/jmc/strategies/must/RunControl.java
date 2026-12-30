@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -86,8 +87,14 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
     private final int bound;
     /** Whether a Java agent is present: then the run gives no conclusive verdict. */
     private final boolean isolation;
-    /** The verdict; the first one wins and is never replaced (R7). */
+    /**
+     * The verdict; the first one wins and is never replaced (R7). The verdict of the {@link CutoffRun.Result} is that
+     * of {@link #lastVerdict}, which differs in one case: this field stays SAFE if a plain thread calls JMC after SAFE
+     * was decided, and the result says CALLER.
+     */
     private final AtomicReference<Verdict> verdict = new AtomicReference<>();
+    /** Whether a thread that is no process has called JMC, also after a verdict was latched. */
+    private volatile boolean called;
     /** Admission of callbacks (R7). */
     private final CallbackGate gate = new CallbackGate();
     /** Set on the check thread when the checker makes its strategy. */
@@ -272,13 +279,19 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
 
     /**
      * Ends the check: two segments under one key differ. The latch only stops the run; {@link
-     * CutoffRun#checkDeclarations} gives the result. With an agent the difference cannot be attributed.
+     * CutoffRun#checkDeclarations} gives the result. With an agent the difference cannot be attributed, and neither can
+     * it if JMC has a refusal on record.
      */
     void inconsistentSegments(DeclarationCheck.Inconsistency i) {
         if (isolation) {
             // Only if nothing came before: an earlier limit or refusal stays the reason.
             latch(Verdict.unknown(Verdict.Reason.ISOLATION_RUN, i.process(), null,
                     "two segments differ in a run with a Java agent"));
+            return;
+        }
+        String refused = JmcRefusal.refused();
+        if (refused != null) {
+            latch(Verdict.Reason.REFUSED, refused);
             return;
         }
         inconsistency = i;
@@ -517,9 +530,20 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      */
     @Override
     public void noteCaller() {
-        if (!latched() && evaluating.get()[0] == 0 && MpHarnessAccess.current() == null && mainMarks() == null) {
+        if (evaluating.get()[0] == 0 && MpHarnessAccess.current() == null && mainMarks() == null) {
+            called = true;
             latch(Verdict.Reason.CALLER, "a call of JMC by a thread that is no process");
         }
+    }
+
+    /**
+     * The verdict to be given. A thread that is no process may have called JMC after SAFE was decided: until this last
+     * look, SAFE is not given then, although {@link #verdict()} stays SAFE.
+     */
+    Verdict lastVerdict() {
+        Verdict v = verdict();
+        return called && v.kind() == Verdict.Kind.SAFE
+                ? Verdict.unknown(Verdict.Reason.CALLER, "a call of JMC by a thread that is no process") : v;
     }
 
     /**
@@ -531,7 +555,9 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      *
      * <p>A refusal that comes here after the verdict was latched, or after the result was made, changes nothing. For
      * UNSAFE the failure came first (R7). For SAFE every process had ended, so the refused thread is a plain one, and
-     * what it does then is in no execution.
+     * what it does then is in no execution. If it was refused in an execution, or before the check ended, it was
+     * running at the look before the latch ({@link JmcRefusal#plainThreadLeft}), which either waits until it has come
+     * here or refuses the run.
      */
     @Override
     public void noteRefusal(String refusal) {
@@ -693,9 +719,11 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
 
     /**
      * An engine names here each thread that it makes, before it starts it. Otherwise the thread counts as a plain
-     * thread of the program, and the run is refused.
+     * thread of the program, and the run is refused. The checker leaves it out as well ({@link
+     * JmcRefusal#ownThread}), so it must never run code of the program.
      */
     void threadOfTheTool(Thread t) {
+        JmcRefusal.ownThread(t);
         PlainThreads census = plainThreads;
         if (census != null) {
             census.ofTheTool(t);
@@ -708,12 +736,15 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      *
      * <p>It finds threads that call nothing. A call needs no comparison: an operation of {@code api.mp} or {@code
      * JmcAssert.check} latches CALLER itself, before it does anything ({@link #noteCaller}), and so does an event
-     * ({@link #updateEvent}; LATE_CALLBACK if the reset comes first). So no such call is lost that comes to its latch
-     * before the verdict is given, whatever the schedule. A thread that a plain thread starts during the comparison,
-     * and that is not found by it, can live on; its calls latch as well.
+     * ({@link #updateEvent}; LATE_CALLBACK if the reset comes first). So no such call is lost that comes to its mark
+     * before the last look ({@link #lastVerdict}), whatever the schedule: after SAFE was decided, {@link #verdict()}
+     * stays SAFE and the result says CALLER.
      *
-     * <p>Limit: a call that begins before the verdict and comes to its latch after it changes nothing, so the run can
-     * be SAFE. Only a thread that lived before the run, or that began during the comparison, can make such a call.
+     * <p>Not found here are a thread that lived before the run and one that began during the comparison. If SAFE would
+     * be the verdict, {@link CutoffRun} asks for them afterwards ({@link JmcRefusal#plainThreadLeft}).
+     *
+     * <p>Limit: a call that comes to its mark after the last look changes nothing, so the run can be SAFE. Only a
+     * thread that {@code plainThreadLeft} takes to be at rest, or leaves out, can make such a call.
      *
      * <p>Lost are calls outside (B) that reach neither method: those of {@code JmcRuntime} without an event ({@code
      * terminate}, {@code pause}, {@code yield}, {@code join}, {@code addNewTask}), of which some change nothing that
@@ -1055,6 +1086,8 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
      * confirmed failure latches nothing, and the search goes on (DESIGN-A 4.6, protocol): it is published here, if
      * nothing was latched meanwhile, and the end event is used up.
      *
+     * <p>If JMC has a refusal on record then, the failure can come from what was refused, and the verdict is REFUSED.
+     *
      * <p>A {@code LinkageError} may concern a class of JMC, so it is never a failure of the program, also if a declared
      * kind such as {@code Error} includes it.
      *
@@ -1081,6 +1114,13 @@ final class RunControl implements SchedulingStrategy, TrustedFailures {
             }
             prefix = null;
             boolean confirmed = confirmed(process);
+            String refused = confirmed ? JmcRefusal.refused() : null;
+            if (refused != null) {
+                // For example a class that an agent attached after the start could not instrument: the failure can come
+                // from it. For SAFE the checker asks the same after the last execution.
+                latch(Verdict.Reason.REFUSED, refused);
+                return false;
+            }
             if (confirmed && bound > 0) {
                 if (!(engine instanceof CutoffEngine checking) || prefix == null) {
                     latch(Verdict.unknown(Verdict.Reason.ENGINE, process, name, "a declaration check needs an engine"

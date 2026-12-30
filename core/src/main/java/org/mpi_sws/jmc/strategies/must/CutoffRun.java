@@ -18,6 +18,7 @@ import org.mpi_sws.jmc.api.util.statements.JmcAssert;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.mp.events.Annotation;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpLabel;
@@ -25,10 +26,12 @@ import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.Generation;
 import org.mpi_sws.jmc.runtime.HaltCheckerException;
 import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
@@ -82,24 +85,33 @@ import java.util.function.BiFunction;
  * of its limit, plus one poll, plus two times {@code drainMillis}, if the JVM schedules the caller. The time before the
  * check thread starts (initialisation of JMC's classes) is not included. Without {@code
  * totalMillis} nothing is promised about the length of a run that makes progress. The caller interrupts nobody.
+ * If SAFE would be the verdict, the last look for plain threads takes about 1 s more at most, with one exception: it
+ * takes the monitors of thread groups and asks each thread for its state and its stack. A program that holds such a
+ * monitor for ever, or whose subclass of {@code Thread} overrides these methods and does not return, keeps the caller
+ * waiting.
  *
  * <p>A run in which a cleanup of the program ({@code finally}) does not end is not SAFE: it is UNKNOWN, unless a
  * failure was found before.
  *
  * <p><b>Plain threads.</b> The program must not create a {@code java.lang.Thread} of its own. One that lives when an
  * iteration or the run has ended makes the run UNKNOWN(REFUSED). One that calls an operation of {@code api.mp} or
- * {@code JmcAssert.check} before the verdict is decided makes it UNKNOWN(CALLER), also if the operation raises no event
- * or fails, or UNKNOWN(LATE_CALLBACK) if the reset comes during the call. Not seen: a thread that ends earlier without
- * such a call, the calls that {@link RunControl#refusePlainThreads} names, and what {@link PlainThreads} names; for
- * them, and for UNSAFE, assumption (B) is needed. A call after the verdict was given changes nothing; nor does
- * one that begins before it and comes to its latch only after it.
+ * {@code JmcAssert.check} before the last look at the end of the run makes it UNKNOWN(CALLER), also if the operation
+ * raises no event or fails, or UNKNOWN(LATE_CALLBACK) if the reset comes during the call. Not seen: a thread that ends
+ * earlier without such a call, the calls that {@link RunControl#refusePlainThreads} names, and what {@link
+ * PlainThreads} names; for them, and for UNSAFE, assumption (B) is needed. A call after the last look changes nothing;
+ * nor does one that begins before it and comes to its mark only after it. If JMC refuses the thread during the check,
+ * the reason is REFUSED.
+ *
+ * <p><b>Limits that JMC notes</b> ({@link CheckLimits}): SAFE is not given if there is one. A thread for which the user
+ * vouches ({@code jmc.threads.vouched}) and that can still run at the end is such a limit, and a replaced class of the
+ * JDK that does not show every behaviour. The run is then UNKNOWN(REFUSED) with the text of the first limit.
  *
  * <p><b>The agent, and assumption (B)</b> of {@link #ASSUMPTIONS}. Without the JMC agent, calls to unmodelled {@code
  * java.util.concurrent} classes run uncontrolled, and a SAFE verdict does not cover them. With the agent ({@code
  * -javaagent}), the calls that it knows as unmodelled are refused in instrumented classes; whatever it does, the run is
- * UNKNOWN. After a refusal the reason is ISOLATION_RUN if a failure leaves the body of a process, INCOMPLETE if the
- * program swallows the refusal, INIT_FAILED if it leaves the initialiser. An agent attached after the start is not
- * seen; (B) excludes it.
+ * UNKNOWN: REFUSED with JMC's text after a refusal, also if the program swallows it, and ISOLATION_RUN in place of a
+ * verdict. An agent attached after the start is not seen, and (B) excludes it; what it has recorded as not supported
+ * when a failure or the end of the check is decided makes the run UNKNOWN(REFUSED).
  */
 @JmcIgnoreInstrumentation
 public final class CutoffRun {
@@ -163,6 +175,11 @@ public final class CutoffRun {
     private static final long POLL_MILLIS = 50;
     /** Never cleared. */
     private static final AtomicBoolean USED = new AtomicBoolean();
+    /**
+     * For tests only: runs when the check has ended and the verdict is latched, just before the last look ({@link
+     * RunControl#lastVerdict}). No limit of the run holds for it.
+     */
+    static volatile Runnable beforeTheLastLook = () -> { };
 
     private CutoffRun() {}
 
@@ -191,10 +208,8 @@ public final class CutoffRun {
                 throw new IllegalArgumentException("the event budget must not be negative");
             }
             failures = List.copyOf(failures);
-            // If runs with an agent ever give definite verdicts, a JmcUnsupportedFeatureException must not count as a
-            // declared failure, also if a superclass is declared: it is a RuntimeException, by which JMC refuses the
-            // calls that it knows as unmodelled, so it would give a false UNSAFE. Today it cannot (RunControl.latch),
-            // except with an agent attached after the start, which is not seen and is excluded by (B).
+            // JMC refuses by a JmcUnsupportedFeatureException, a RuntimeException, so it can be of a declared kind. It
+            // gives no UNSAFE: the run is told of a refusal before the exception is thrown (RunControl.noteRefusal).
             for (Class<? extends Throwable> kind : failures) {
                 if (LinkageError.class.isAssignableFrom(kind)) {
                     throw new IllegalArgumentException(kind.getName() + " cannot be declared as a failure");
@@ -365,8 +380,14 @@ public final class CutoffRun {
         control.watchPlainThreads(thread);
         ApiCallers.watch(control);
         control.phase(RunControl.PhaseKind.SETUP);
-        thread.start();
-        return result.apply(control, supervise(control, options, check, thread, start));
+        Result supervised;
+        // This thread waits with a time limit, so the checker would take it for a thread of the program. Closed before
+        // it returns to the caller, whose code can be the user's.
+        try (JmcRefusal.Supervision open = JmcRefusal.supervise()) {
+            thread.start();
+            supervised = supervise(control, options, check, thread, start);
+        }
+        return result.apply(control, supervised);
     }
 
     /**
@@ -584,14 +605,35 @@ public final class CutoffRun {
             control.refusePlainThreads();
         }
         Certificate certificate = control.certificate(done && thrown == null, ended);
-        control.latch(decide(certificate, thrown));
+        Verdict decided = decide(certificate, thrown);
+        if (decided.kind() == Verdict.Kind.SAFE && !control.latched()) {
+            // The checker has asked the same, but on the thread of the check: one that waited for its end was at rest.
+            // The order is: this look, the latch, the last look. If no thread is left now, each call of a plain thread
+            // has come to its mark, which lastVerdict() reads.
+            String left = JmcRefusal.plainThreadLeft();
+            List<String> limits = CheckLimits.noted();
+            if (left != null) {
+                control.latch(Verdict.unknown(Verdict.Reason.REFUSED, left));
+            } else if (!limits.isEmpty()) {
+                // The look itself notes one for a thread that the user vouches for.
+                control.latch(Verdict.unknown(Verdict.Reason.REFUSED,
+                        "SAFE would hold only under a limit: " + limits.get(0)));
+            }
+        }
+        control.latch(decided);
         if (interrupted) {
             Thread.currentThread().interrupt();
         }
-        Verdict verdict = control.verdict();
-        return new Result(verdict, certificate, done ? control.complete() : 0, done ? control.blocked() : 0,
-                done ? control.cutCount() : 0, done ? control.receiveDeadlock() : 0,
-                done ? control.assumeOnly() : 0, verdict.kind() == Verdict.Kind.UNSAFE ? control.failure() : null);
+        long complete = done ? control.complete() : 0;
+        long blocked = done ? control.blocked() : 0;
+        long cut = done ? control.cutCount() : 0;
+        long receiveDeadlock = done ? control.receiveDeadlock() : 0;
+        long assumeOnly = done ? control.assumeOnly() : 0;
+        FailureRecord failure = control.verdict().kind() == Verdict.Kind.UNSAFE ? control.failure() : null;
+        beforeTheLastLook.run();
+        // The last step: a call of a plain thread that comes to its mark before it is still seen.
+        return new Result(control.lastVerdict(), certificate, complete, blocked, cut, receiveDeadlock, assumeOnly,
+                failure);
     }
 
     /** The verdict of a run in which nothing was latched. SAFE is given here and nowhere else (R9). */
@@ -599,6 +641,10 @@ public final class CutoffRun {
         List<String> missing = certificate.missing();
         if (missing.isEmpty()) {
             return Verdict.safe();
+        }
+        if (thrown instanceof JmcCheckerException
+                && thrown.getCause() instanceof JmcUnsupportedFeatureException refusal) {
+            return Verdict.unknown(Verdict.Reason.REFUSED, refusal.getMessage());
         }
         String detail = "missing: " + String.join(", ", missing);
         if (thrown instanceof JmcCheckerException) {

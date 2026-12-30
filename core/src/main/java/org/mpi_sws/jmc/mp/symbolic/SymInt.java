@@ -77,7 +77,12 @@ public final class SymInt {
      * @return the term
      */
     public static SymInt of(BigInteger value) {
-        return new SymInt(Kind.CONSTANT, Objects.requireNonNull(value, "value"), null, null, null);
+        return new SymInt(Kind.CONSTANT, own(Objects.requireNonNull(value, "value")), null, null, null);
+    }
+
+    /** The number, copied if its class is one of the program: a term calls no method of the program after this. */
+    private static BigInteger own(BigInteger number) {
+        return number.getClass() == BigInteger.class ? number : new BigInteger(number.toByteArray());
     }
 
     /**
@@ -155,7 +160,8 @@ public final class SymInt {
      */
     public SymInt times(BigInteger factor) {
         Objects.requireNonNull(factor, "factor");
-        return isConstant() ? of(value.multiply(factor)) : new SymInt(Kind.MULTIPLE, factor, null, this, null);
+        return isConstant() ? of(value.multiply(own(factor)))
+                : new SymInt(Kind.MULTIPLE, own(factor), null, this, null);
     }
 
     /**

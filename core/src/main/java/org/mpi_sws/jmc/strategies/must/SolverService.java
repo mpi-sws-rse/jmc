@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.strategies.must;
 import com.microsoft.z3.Native;
 import org.mpi_sws.jmc.mp.symbolic.SymBool;
 import org.mpi_sws.jmc.mp.symbolic.SymInt;
+import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.sosy_lab.common.ShutdownManager;
 import org.sosy_lab.common.configuration.Configuration;
 import org.sosy_lab.common.configuration.InvalidConfigurationException;
@@ -208,6 +209,8 @@ final class SolverService {
         thread = new Thread(null, this::serve, "jmc-path-solver", STACK_BYTES, false);
         thread.setDaemon(true);
         room(ROOM);
+        // It runs no code of the program: a term holds only JMC's classes and numbers of the JDK.
+        JmcRefusal.ownThread(thread);
         thread.start();
         try {
             call(() -> {

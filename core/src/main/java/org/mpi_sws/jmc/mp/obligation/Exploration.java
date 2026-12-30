@@ -510,6 +510,11 @@ final class Exploration implements IterationListener {
                     + report.getTotalIterations() + " by the checker), without outcome=" + must.skippedIterations()
                     + ", checked=" + checked);
         }
+        if (!report.getLimits().isEmpty()) {
+            // For example a thread that the user vouches for and that can still run at the end.
+            return new Stopped(Answer.UNSUPPORTED, "a proof would hold only under a limit: "
+                    + report.getLimits().get(0));
+        }
         return null;
     }
 }
