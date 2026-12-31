@@ -367,6 +367,13 @@ There are two remedies:
   loaded that extends a class inside them with a static initialiser or a static field that is no
   constant, whether or not the program uses it: its code could run before that superclass is
   initialised, or without initialising it. A superclass whose class file cannot be read counts.
+  This also ends checks of three kinds of correct programs, because the agent cannot tell them
+  from the wrong ones. With `com.example.Base` instrumented and holding a static counter, and
+  `lib.Plugin extends Base` not instrumented: a program that only loads `lib.Plugin`, for
+  example by `Plugin.class.getName()`, and never uses it; a program in which instrumented code
+  always makes the first use, `new Plugin()` in your own class; and a program in which the
+  library itself runs `new Plugin()` where `Plugin` has no static state and its constructor
+  reads nothing before it calls `super()`. In all three, have `lib.Plugin` instrumented too.
   The JVM does not show the agent a class that is loaded while another class
   is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
   or if it is outside them and a class loader of the program defines it or it has no class file;
