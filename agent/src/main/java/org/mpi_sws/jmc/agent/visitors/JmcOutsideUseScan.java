@@ -481,7 +481,8 @@ public final class JmcOutsideUseScan {
             if (loader != null) {
                 try (InputStream in = loader.getResourceAsStream(above + ".class")) {
                     superclass = in == null ? null : new ClassReader(in);
-                } catch (IOException | RuntimeException e) {
+                } catch (Throwable e) {
+                    // The loader is code of the program; whatever it throws, there is no file.
                     superclass = null;
                 }
             }
