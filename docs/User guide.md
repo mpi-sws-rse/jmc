@@ -574,10 +574,12 @@ the option, only the execution that uses the class first has these steps; withou
 those of an instrumented interface at their start. With the option, the check ends with "not supported" if such an
 initialiser inside the packages uses a class that JMC initialises in every execution.
 
-If two threads are the first to use a class outside the instrumented packages, `trust` can run only the execution in
-which one of them initialises it, and end as completed. This holds with and without the option, and also if the
-initialiser has no steps. If the initialiser starts a thread, `random` and `pct` can hang too. If the class is loaded
-before the check, neither happens, but the check then says nothing about which thread initialises it.
+If two threads are the first to use an enum, or a class outside the instrumented packages, `trust` can run only the
+execution in which one of them initialises it, and end as completed. This holds with and without the option, and also
+if the initialiser has no steps. It changes the result only if what the initialiser computes depends on the thread
+that runs it or on what other threads have done before; an enum with plain constants is not concerned. If the
+initialiser starts a thread, `random` and `pct` can hang too. If the class is loaded before the check, neither
+happens, but the check then says nothing about which thread initialises it.
 
 Two more uses of static initialisers end a check with "not supported":
 
