@@ -722,23 +722,23 @@ a check on, values that Java never gives:
   test class, starts from the last value too. So a check can report a failure that Java excludes, or end as completed
   although the program fails.
 
-  In Java source code, write `static int count = 0;` instead. This does not help code that reads the field before its
-  initialiser has set it. The class then has a static initialiser, so a check under
-  `trust` can be refused or hang if the class is first used in the middle of an execution; see "Programs that do not
-  repeat an execution".
+  In Java source code, write `static int count = 0;` instead, if only the program inside the check reads the field.
+  This does not help code that reads the field before its initialiser has set it. The class then has a static
+  initialiser, so a check under `trust` can be refused or hang if the class is first used in the middle of an
+  execution; see "Programs that do not repeat an execution".
 
-  Do not write `= 0` to a field that the test reads after the check, such as `static boolean violated;` that an
-  execution sets when something is wrong. With an initial value, or with `jmcManagedStatics=on`, the field is set back
-  before every execution, so after the check it holds what the last execution left, and the test can pass although an
-  earlier execution set it. JMC gives no message. Let the program fail inside the check instead, with an assertion or
-  an exception.
+  Do not collect results in a static field that the test reads after the check, such as a `violated` that an execution
+  sets when something is wrong. Let the program fail inside the check, with an assertion or an exception. With an
+  initial value, JMC sets the field back at the start of every execution; with `jmcManagedStatics=on` it does so at the
+  first use of its class in an execution, also without an initial value. So what an earlier execution has set can be
+  lost, and the test can pass although an execution set `violated`. JMC usually gives no message. A counter that you
+  keep over all executions on purpose belongs in a class with `@JmcIgnoreInstrumentation`.
 
-  The field keeps its value under every strategy, with these differences. `trust` can also end with "did not repeat an
-  execution".
-  `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an error that
-  names the field if an earlier execution of the same check has written it. Neither `mp-state` nor `jmt` gives a
-  message for a value that an earlier check has left. In a run without the agent no initialiser runs again, and
-  writing `= 0` does not help.
+  The field keeps its value under every strategy, with these differences. `trust` can also end with "did not repeat
+  an execution". `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an
+  error that names the field if an earlier execution of the same check has written it. Neither `mp-state` nor `jmt`
+  gives a message for a value that an earlier check has left. In a run without the agent no initialiser runs again,
+  and writing `= 0` does not help.
 - The static initialiser of an enum writes a static field of another class, as in
   `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
   every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
