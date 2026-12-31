@@ -83,14 +83,24 @@ public class JmtAfterEndTest {
         return !BEGUN.getAndSet(true);
     }
 
-    /** The same if a static initializer that begins after the end of the run writes the field. */
+    /**
+     * If a static initializer that begins after the end of the run writes the field, the check is refused too, and
+     * names the class of the initializer.
+     */
     @Test
     public void staticWriteOfALateInitializerIsKnownToTheNextRun() throws Exception {
         JmcCheckerException thrown =
                 checkFails("jmt-blocked", 10000, JmtAfterEndProgram::staticWriteOfALateInitializer);
         assertTrue(
-                mentions(thrown, "cannot tell the initial value of the static field"),
+                mentions(
+                        thrown,
+                        "not supported: the static initializer of class "
+                                + JmtAfterEndProgram.WritesOnce.class.getName()
+                                + ", which only clean-up code of a stopped thread has used, has written a static"
+                                + " field of class "
+                                + JmtAfterEndProgram.class.getName()),
                 String.valueOf(thrown));
+        assertFalse(mentions(thrown, "from the static field"), String.valueOf(thrown));
     }
 
     /**
