@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
+import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategyConfig;
 
 import java.nio.file.Path;
 
@@ -30,6 +32,19 @@ class StaticInitRulesTest {
     @Test
     void trust() throws Exception {
         answers(StaticInitRules.SAME_EVENTS, "trust");
+    }
+
+    /** The graph that it measures has no order for the initialization of a class. */
+    @Test
+    void theCoverageWrapperRefuses() throws Exception {
+        SchedulingStrategy inner = SchedulingStrategyFactory.createSchedulingStrategy(
+                "random",
+                new SchedulingStrategyConfiguration.Builder().seed(1L).reportPath(reports.toString()).build());
+        SchedulingStrategy measuring = new MeasureGraphCoverageStrategy(
+                inner,
+                MeasureGraphCoverageStrategyConfig.builder()
+                        .recordPath(reports.toString()).recordPerIteration().build());
+        assertEquals(StaticInitRules.NONE, measuring.staticInitRules());
     }
 
     /** Also those that extend the strategy of random or of trust. */
