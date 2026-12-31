@@ -442,8 +442,8 @@ such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can
 - A method is too large for the added code.
 
 JMC knows what these methods do with the elements, so they are no such reason: `clone` of an array, `System.arraycopy`,
-`toArray(T[])` of a collection, `getChars`, `String.valueOf(char[])`, a string made of a whole `char[]` or `byte[]`, and
-`fill`, `setAll`, `sort`, `copyOf`, `copyOfRange`, `equals`, `hashCode` and `toString` of `java.util.Arrays`. Java does not
+`toArray(T[])` of a collection (for a class of your own see the end of this section), `getChars`, `String.valueOf(char[])`,
+a string made of a whole `char[]` or `byte[]`, and `fill`, `setAll`, `sort`, `copyOf`, `copyOfRange`, `equals`, `hashCode` and `toString` of `java.util.Arrays`. Java does not
 say in which order they use the elements. A check explores one order: from the first to the last, where `arraycopy` writes
 each element before it reads the next, and `sort` reads all before it writes. What another order would show is not found.
 
@@ -474,6 +474,13 @@ the size of the array; a program that does little else can take several times as
 
 To look for such races, use `trust`, or the agent option `readValues=true` (it cannot be set in the `jmc` block). The option
 gives `random` more places to switch threads, so it can need many more executions to find other bugs; `pct` suffers less.
+
+Where accesses to array elements are events (under `trust`, `jmt` and the estimators, with `readValues=true` under
+every strategy, and when coverage is measured), JMC does not hand your array to `toArray(T[])` of a collection class
+of your own if the call goes through a type of the JDK, such as `Collection` or `List`. It calls the method with an
+empty array and copies the result into the array of the caller, if it fits. If the method does not follow the contract
+of `Collection.toArray`, the program sees another result than in Java, without a message. The same happens if a
+collection of the JDK wraps yours, such as `Collections.unmodifiableCollection`.
 
 ## Programs that do not repeat an execution
 
