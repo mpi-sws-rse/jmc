@@ -169,15 +169,16 @@ public final class JmcRefusal {
     }
 
     /**
-     * Records that a class outside the agent's packages extends a class inside them and has
-     * a static initializer or a static field of its own that is no constant, while the agent
-     * manages static initialization. The JVM initializes such a class once, and where code
-     * that is not instrumented uses it first, the superclass is not initialized in that
-     * execution at all. Called by the agent when it sees the class, on any thread, inside or
-     * outside a check; nothing is thrown.
+     * Records that a class outside the agent's packages has a static initializer or a static
+     * field of its own that is no constant and extends a class inside them that has one too,
+     * while the agent manages static initialization. The JVM initializes such a class once,
+     * and where code that is not instrumented uses it first, the superclass is not
+     * initialized in that execution at all. Called by the agent when it sees the class, on
+     * any thread, inside or outside a check; nothing is thrown.
      *
      * @param className the name of the class, with dots
-     * @param superName the name of the nearest superclass inside the packages, with dots
+     * @param superName the name of the nearest superclass inside the packages that has static
+     *     state, with dots
      */
     public static void outsideSubclassHasStatics(String className, String superName) {
         OUTSIDE_USE.compareAndSet(
@@ -191,7 +192,7 @@ public final class JmcRefusal {
                         + " class "
                         + superName
                         + ", and its own static fields are initialized once, not in every"
-                        + " execution; have class "
+                        + " execution; no check in this JVM gives a result; have class "
                         + className
                         + " instrumented too (instrumentingPackages, and not in"
                         + " excludedPackages)");
