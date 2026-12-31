@@ -418,8 +418,9 @@ executions are missing, and in the first case it can also report a failure that 
   `if (r == 1) z = 1; z = 2;`.
 - A thread constructs another thread only under a condition, as in `if (r == 0) new Thread(..);`, before it constructs
   a further thread.
-- A `compareAndSet` or `compareAndExchange` succeeds only because of a value read in a data race, and that value depends on
-  what the thread does after the same call has failed in another execution.
+- Whether a `compareAndExchange` succeeds depends on a value read in a data race, and that value depends in turn on what
+  the thread writes after the call, as in `r = p; if (x.compareAndExchange(r, 5) == 1) q = 1;` while another thread runs
+  `p = q;` and a third one `x.set(1);` (`p` and `q` are plain fields).
 
 `jmt` does not model the guarantees of Java for final fields (JLS 17.5): it can report a failure in which a thread that
 got an object in a data race reads the default value of something reached through a final field of that object,
