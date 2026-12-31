@@ -141,9 +141,11 @@ states.
     initialiser runs again when main or a process first uses the class, as in the program. This needs a class
     that JMC initialises again in each execution. Not noticed is an initialiser that changed, while such code ran
     it, an object which existed before. If it wrote a static field of another class there, a later use of that class
-    is refused, even where the program's own first use would have made that write. An enum, an interface or a class
-    that the agent does not instrument in full keeps what its initialiser set up when such code ran it: not noticed
-    there is an initialiser that recorded its thread or the time, or copied memory that the program changes later.
+    is refused, even where the program's own first use would have made that write.
+    A class that the agent does not instrument in full keeps what its initialiser set up when such code ran
+    it: not noticed there is an initialiser that recorded its thread or the time, or copied memory that the
+    program changes later. An enum keeps it too, but only values that cannot change (a static field of an enum
+    that can change is refused): not noticed there is a time or a copied value in such a field.
     Two classes of the same name from different class loaders are not told apart. A process
     that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
     never ends, and neither does the run; catch the exceptions of your program only.
