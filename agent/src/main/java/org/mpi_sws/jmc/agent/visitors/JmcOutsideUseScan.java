@@ -67,6 +67,19 @@ import org.objectweb.asm.Opcodes;
  * the same loader then loads unseen counts as shown. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
+ *
+ * <p>The scan makes a second decision on the same class file. A class outside the packages
+ * that extends a class inside them has no call that initializes that superclass: where code
+ * that is not instrumented makes the first use of the subclass in an execution, its code can
+ * run before the superclass is initialized, or without initializing it. Such a subclass is
+ * reported if a superclass inside the packages has a static initializer or a static field
+ * without a constant value and is not one that the JVM initializes itself; a superclass inside
+ * the packages whose class file cannot be read counts. The subclass is reported when it is
+ * scanned, whether or not the program uses it. Not seen: a hidden class that extends a class
+ * inside the packages; a subclass that is a class of the Java platform, of the test tools or
+ * of the agent; a subclass that the JVM loaded before the agent started, if its loader does
+ * not give its class file and no packages were named; a superclass that the loader of the
+ * subclass gives from another place than the one it defines the class from.
  */
 public final class JmcOutsideUseScan {
 
@@ -83,6 +96,8 @@ public final class JmcOutsideUseScan {
         /** An interface; unless it is marked to be ignored, its fields are never set again. */
         boolean isInterface;
         boolean ignored;
+        /** Whether the class declares a static initializer. */
+        boolean hasInitializer;
         String superName;
         String[] interfaces = new String[0];
         /** Name and descriptor of each static field; the value says whether it counts. */
@@ -444,91 +459,66 @@ public final class JmcOutsideUseScan {
         }
     }
 
-    /** How many superclasses outside the packages are followed up to one inside them. */
-    private static final int SUPERCLASS_DEPTH = 32;
+    /** How many superclasses of a class outside the packages are looked at. */
+    private static final int SUPERCLASS_DEPTH = 255;
 
     /**
-     * Records a refusal for a class outside the packages that extends a class inside the
-     * packages with static state, a static initializer or a static field without a constant
-     * value, directly or above other classes. The
-     * class files of the superclasses are read through the loader; one inside the packages
-     * that cannot be read is taken to have static state. The class is loaded as it is. A
-     * class of the Java platform, of the test tools or of the agent is not looked at.
+     * Records a refusal for a class outside the packages that extends, directly or above other
+     * classes, a class inside the packages with static state: a static initializer or a static
+     * field without a constant value. A superclass inside the packages that the JVM
+     * initializes itself does not count, and the classes above it are looked at. One whose
+     * class file cannot be read counts, and so does a chain that is longer than the limit.
+     * The walk ends at a superclass outside the packages without a class file: that class is
+     * scanned when it is loaded. A class of the Java platform, of the test tools or of the
+     * agent is not looked at, nor an interface or an enum.
      */
     private static void checkSuperclasses(
             byte[] classFile, ClassLoader loader, String className, Predicate<String> inScope) {
         if (JmcMatcher.isNeverChanged(className)) {
             return;
         }
-        ClassReader reader;
+        String above;
         try {
-            reader = new ClassReader(classFile);
+            ClassReader reader = new ClassReader(classFile);
+            if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0) {
+                return;
+            }
+            above = reader.getSuperName();
         } catch (RuntimeException e) {
-            // A class file that cannot be read is the business of the scan before this one.
+            // A class file that cannot be read is reported by the scan for field uses.
             return;
         }
-        if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0) {
-            return;
-        }
-        String above = reader.getSuperName();
-        for (int depth = 0; above != null && depth < SUPERCLASS_DEPTH; depth++) {
+        for (int depth = 0; above != null; depth++) {
             String dotted = above.replace('/', '.');
             if (JmcMatcher.isNeverChanged(dotted)) {
                 return;
             }
             boolean inside = inScope.test(dotted);
-            ClassReader superclass = null;
-            if (loader != null) {
-                try (InputStream in = loader.getResourceAsStream(above + ".class")) {
-                    superclass = in == null ? null : new ClassReader(in);
-                } catch (Throwable e) {
-                    // The loader is code of the program; whatever it throws, there is no file.
-                    superclass = null;
+            Info info = depth < SUPERCLASS_DEPTH ? info(above, loader) : UNREADABLE;
+            if (!info.readable) {
+                if (inside || depth >= SUPERCLASS_DEPTH) {
+                    JmcRefusal.outsideSubclassOfUnread(className, dotted);
+                    LOGGER.warn(
+                            "Class {} is outside the instrumented packages and extends class"
+                                    + " {}, whose class file could not be read",
+                            className,
+                            dotted);
                 }
+                return;
             }
-            if (inside && (superclass == null || hasStaticState(superclass))) {
+            if (inside
+                    && !info.jvmInitialized
+                    && (info.hasInitializer || info.statics.containsValue(true))) {
+                JmcRefusal.outsideSubclassOfStatics(className, dotted);
                 LOGGER.warn(
                         "Class {} is outside the instrumented packages and extends class {},"
-                                + " which has static state;"
-                                + " every check of this JVM will end as not supported",
+                                + " which has static state",
                         className,
                         dotted);
-                JmcRefusal.outsideSubclassOfStatics(className, dotted);
                 return;
             }
-            if (superclass == null) {
-                return;
-            }
-            above = superclass.getSuperName();
+            above = info.superName;
         }
-    }
-
-    /** Whether a class declares a static initializer or a static field without a constant. */
-    private static boolean hasStaticState(ClassReader reader) {
-        boolean[] found = new boolean[1];
-        reader.accept(
-                new ClassVisitor(Opcodes.ASM9) {
-                    @Override
-                    public FieldVisitor visitField(
-                            int access, String name, String desc, String sig, Object value) {
-                        if ((access & Opcodes.ACC_STATIC) != 0
-                                && !((access & Opcodes.ACC_FINAL) != 0 && value != null)) {
-                            found[0] = true;
-                        }
-                        return null;
-                    }
-
-                    @Override
-                    public MethodVisitor visitMethod(
-                            int access, String name, String desc, String sig, String[] thrown) {
-                        if (name.equals("<clinit>")) {
-                            found[0] = true;
-                        }
-                        return null;
-                    }
-                },
-                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
-        return found[0];
     }
 
     /** Records the use of a field, given as the name of its class, a dot and its name. */
@@ -850,6 +840,7 @@ public final class JmcOutsideUseScan {
                     String descriptor,
                     String signature,
                     String[] exceptions) {
+                info.hasInitializer |= name.equals("<clinit>");
                 info.jvmInitialized |=
                         name.equals("finalize")
                                 && descriptor.equals("()V")

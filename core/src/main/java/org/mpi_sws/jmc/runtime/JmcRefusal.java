@@ -59,7 +59,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <p>The same holds for a class outside the agent's packages that uses a static field of a class
  * inside them while the agent manages static initialization: its access has no call that runs the
  * initializer, so it can read the field before the initializer has run in an execution. The agent
- * reports it with {@link #outsideClassUsesStatic}.
+ * reports it with {@link #outsideClassUsesStatic}. A class outside the packages that extends a
+ * class inside them with static state has no call that initializes that superclass either; the
+ * agent reports it with {@link #outsideSubclassOfStatics}.
  *
  * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
  * not at all if the program catches the exception and then runs for ever. A class whose static
@@ -103,7 +105,8 @@ public final class JmcRefusal {
 
     /**
      * The message for the first class outside the agent's packages that uses a managed static
-     * field, or that was loaded without being shown to the agent, or null.
+     * field, that extends a class inside them with static state, or that was loaded without
+     * being shown to the agent, or null.
      */
     private static final AtomicReference<String> OUTSIDE_USE = new AtomicReference<>();
 
@@ -172,26 +175,52 @@ public final class JmcRefusal {
      * Records that a class outside the agent's packages extends a class inside them that has
      * a static initializer or a static field that is no constant, while the agent manages
      * static initialization. Where code that is not instrumented makes the first use of such
-     * a class in an execution, the superclass is not initialized in that execution at all.
-     * Called by the agent when it sees the class, on any thread, inside or outside a check;
-     * nothing is thrown.
+     * a class in an execution, code of the class can run before the superclass is
+     * initialized, or without initializing it. Called by the agent when it scans the class,
+     * on any thread, inside or outside a check; nothing is thrown.
      *
      * @param className the name of the class, with dots
      * @param superName the name of the nearest superclass inside the packages that has static
      *     state, with dots
      */
     public static void outsideSubclassOfStatics(String className, String superName) {
+        outsideSubclass(className, superName, ", which has a static initializer or static fields");
+    }
+
+    /**
+     * Records that a class outside the agent's packages extends a class whose class file could
+     * not be read, inside the packages or above more superclasses than are followed, while
+     * the agent manages static initialization: static state of that superclass cannot be
+     * excluded. Called as {@link #outsideSubclassOfStatics}.
+     *
+     * @param className the name of the class, with dots
+     * @param superName the name of the superclass that could not be read, with dots
+     */
+    public static void outsideSubclassOfUnread(String className, String superName) {
+        outsideSubclass(
+                className,
+                superName,
+                ", whose class file could not be read and which may have a static initializer"
+                        + " or static fields");
+    }
+
+    private static void outsideSubclass(String className, String superName, String what) {
         OUTSIDE_USE.compareAndSet(
                 null,
                 "not supported: class "
                         + className
                         + ", which is outside the instrumented packages, extends class "
                         + superName
-                        + ", which has a static initializer or static fields; a use of class "
+                        + what
+                        + "; a use of class "
                         + className
-                        + " by code that is not instrumented would not initialize class "
+                        + " by code that is not instrumented may run before class "
                         + superName
-                        + "; no check in this JVM gives a result; have class "
+                        + " is initialized, or without initializing it; this check and every"
+                        + " later one in this JVM end without a result, also if they do not"
+                        + " use class "
+                        + className
+                        + "; have class "
                         + className
                         + " instrumented too (instrumentingPackages, and not in"
                         + " excludedPackages)");
@@ -1199,8 +1228,8 @@ public final class JmcRefusal {
 
     /**
      * The message for a class that is not instrumented, else for a class outside the agent's
-     * packages that uses a managed static field or was loaded without being shown to the agent,
-     * or {@code null} if there is neither.
+     * packages that uses a managed static field, extends a class inside them with static state
+     * or was loaded without being shown to the agent, or {@code null} if there is neither.
      */
     private static String notInstrumentedMessage() {
         Runnable first = beforeRead;
@@ -1224,9 +1253,9 @@ public final class JmcRefusal {
 
     /**
      * Returns the refusal of the running check: a class that could not be instrumented, a class
-     * outside the agent's packages that uses a managed static field, or else the first refused
-     * call. The class comes first because code that runs without the strategy can be the cause
-     * of anything else the check sees.
+     * outside the agent's packages that uses a managed static field or extends a class inside
+     * them with static state, or else the first refused call. The class comes first because
+     * code that runs without the strategy can be the cause of anything else the check sees.
      *
      * @return its message, or {@code null} if there is none
      */
