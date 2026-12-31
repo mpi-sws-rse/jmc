@@ -169,6 +169,35 @@ public final class JmcRefusal {
     }
 
     /**
+     * Records that a class outside the agent's packages extends a class inside them and has
+     * a static initializer or a static field of its own that is no constant, while the agent
+     * manages static initialization. The JVM initializes such a class once, and where code
+     * that is not instrumented uses it first, the superclass is not initialized in that
+     * execution at all. Called by the agent when it sees the class, on any thread, inside or
+     * outside a check; nothing is thrown.
+     *
+     * @param className the name of the class, with dots
+     * @param superName the name of the nearest superclass inside the packages, with dots
+     */
+    public static void outsideSubclassHasStatics(String className, String superName) {
+        OUTSIDE_USE.compareAndSet(
+                null,
+                "not supported: class "
+                        + className
+                        + ", which is outside the instrumented packages, extends class "
+                        + superName
+                        + " and has a static initializer or static fields of its own; a use"
+                        + " of it by code that is not instrumented would not initialize"
+                        + " class "
+                        + superName
+                        + ", and its own static fields are initialized once, not in every"
+                        + " execution; have class "
+                        + className
+                        + " instrumented too (instrumentingPackages, and not in"
+                        + " excludedPackages)");
+    }
+
+    /**
      * Records that a class outside the agent's packages uses a static field of a class inside
      * them, while the agent manages static initialization. Called by the agent when it sees the
      * class, on any thread, inside or outside a check; nothing is thrown.

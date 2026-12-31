@@ -14,6 +14,8 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.IllegalClassFormatException;
 import java.lang.instrument.Instrumentation;
@@ -95,6 +97,91 @@ public class PremainInstrumentor implements ClassFileTransformer {
                         agentArgs.getInstrumentingPackages(),
                         agentArgs.getExcludedPackages(),
                         agentArgs.isScalaLibrary());
+    }
+
+    /** How many superclasses outside the packages are followed up to one inside them. */
+    private static final int SUPERCLASS_DEPTH = 32;
+
+    /**
+     * Records a refusal for a class outside the packages that extends one inside them,
+     * directly or above other classes outside whose class files the loader gives, and that
+     * has static state of its own: a static initializer, or a static field without a
+     * constant value. The class is loaded as it is. A class of the Java platform, of the
+     * test tools or of the agent is not looked at.
+     */
+    private void refuseIfSubclassWithStatics(
+            byte[] classFile, ClassLoader loader, String className) {
+        if (JmcMatcher.isNeverChanged(className)) {
+            return;
+        }
+        ClassReader reader;
+        try {
+            reader = new ClassReader(classFile);
+        } catch (RuntimeException e) {
+            // A class file that cannot be read is the business of the scan before this one.
+            return;
+        }
+        if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0) {
+            return;
+        }
+        String above = reader.getSuperName();
+        String inside = null;
+        for (int depth = 0; above != null && depth < SUPERCLASS_DEPTH; depth++) {
+            String dotted = above.replace('/', '.');
+            if (JmcMatcher.isNeverChanged(dotted)) {
+                return;
+            }
+            if (this.matcher.matches(above, loader)) {
+                inside = dotted;
+                break;
+            }
+            if (loader == null) {
+                return;
+            }
+            try (InputStream in = loader.getResourceAsStream(above + ".class")) {
+                if (in == null) {
+                    return;
+                }
+                above = new ClassReader(in).getSuperName();
+            } catch (IOException | RuntimeException e) {
+                return;
+            }
+        }
+        if (inside == null) {
+            return;
+        }
+        boolean[] hasStatics = new boolean[1];
+        reader.accept(
+                new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public FieldVisitor visitField(
+                            int access, String name, String desc, String sig, Object value) {
+                        if ((access & Opcodes.ACC_STATIC) != 0
+                                && !((access & Opcodes.ACC_FINAL) != 0 && value != null)) {
+                            hasStatics[0] = true;
+                        }
+                        return null;
+                    }
+
+                    @Override
+                    public MethodVisitor visitMethod(
+                            int access, String name, String desc, String sig, String[] thrown) {
+                        if (name.equals("<clinit>")) {
+                            hasStatics[0] = true;
+                        }
+                        return null;
+                    }
+                },
+                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        if (hasStatics[0]) {
+            LOGGER.warn(
+                    "Class {} is outside the instrumented packages, extends class {} and has"
+                            + " static state of its own; every check of this JVM will end as"
+                            + " not supported",
+                    className,
+                    inside);
+            JmcRefusal.outsideSubclassHasStatics(className, inside);
+        }
     }
 
     /**
@@ -195,6 +282,7 @@ public class PremainInstrumentor implements ClassFileTransformer {
                             loader,
                             finalClassName,
                             name -> matcher.matches(name, null));
+                    refuseIfSubclassWithStatics(copiedClassBuffer, loader, finalClassName);
                 }
                 return copiedClassBuffer;
             }

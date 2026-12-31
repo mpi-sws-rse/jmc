@@ -120,6 +120,28 @@ public class JmcMatcher {
     }
 
     /**
+     * Whether a class is one of the Java platform, of the tools that run a test, or of the
+     * instrumentation itself: such a class is out of scope whatever the options say.
+     *
+     * @param typeName the dotted name of the class
+     * @return whether the class is never changed
+     */
+    public static boolean isNeverChanged(String typeName) {
+        return typeName.startsWith("java.")
+                || typeName.startsWith("javax.")
+                || typeName.startsWith("sun.")
+                || typeName.startsWith("com.sun.")
+                || typeName.startsWith("jdk.")
+                || typeName.startsWith("kotlin.")
+                || typeName.startsWith("kotlinx.")
+                || typeName.startsWith("org.gradle.")
+                || typeName.startsWith("org.slf4j.")
+                || typeName.startsWith("worker.org.gradle.")
+                || typeName.startsWith("org.junit.")
+                || typeName.startsWith("org.mpi_sws.jmc.agent.");
+    }
+
+    /**
      * Determines whether the given class should be instrumented.
      *
      * <p>The internal class name (slash-separated) is first converted to a dotted type name, then
@@ -151,21 +173,7 @@ public class JmcMatcher {
      */
     public boolean matches(String className, ClassLoader classLoader) {
         String typeName = className.replace("/", ".");
-        if (typeName.startsWith("java.")
-                || typeName.startsWith("javax.")
-                || typeName.startsWith("sun.")
-                || typeName.startsWith("com.sun.")
-                || typeName.startsWith("jdk.")
-                || typeName.startsWith("kotlin.")
-                || typeName.startsWith("kotlinx.")
-                || typeName.startsWith("org.gradle.")
-                || typeName.startsWith("org.slf4j.")
-                || typeName.startsWith("worker.org.gradle.")
-                || typeName.startsWith("org.junit.")) {
-            return false;
-        }
-        // Exclude instrumentation classes.
-        if (typeName.startsWith("org.mpi_sws.jmc.agent.")) {
+        if (isNeverChanged(typeName)) {
             return false;
         }
         // Exclude instrumentation classes.
