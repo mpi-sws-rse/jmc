@@ -53,9 +53,10 @@ import org.objectweb.asm.Opcodes;
  * constructor arguments read what the initializer of that class writes, since the initializer
  * runs at the entry of the constructor, after the arguments; a use of a static field of a class
  * inside the packages that the JVM initializes itself and that extends a class whose
- * initializer the agent moves, which then does not run; a use in a hidden class, or in a class of JMC other than its tests
- * and example programs; a use in a class that the JVM loaded before the agent started, if its
- * loader does not give its class file; a use in a class of the packages {@code
+ * initializer the agent moves, which then does not run; a use in a hidden class, or in a
+ * class of JMC other than its tests and example programs; a use in a class that the JVM
+ * loaded before the agent started, if its loader does not give its class file; a use in a
+ * class of the packages {@code
  * org.apache.logging.log4j} and {@code org.objectweb.asm} (and the packages below them) that
  * the agent was not shown: the agent loads these libraries itself, before it starts and during
  * a transformation. Any other class outside the packages that the JVM loads while another class
