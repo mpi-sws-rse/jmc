@@ -549,6 +549,13 @@ There are two remedies:
   `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
   inside the default scope that was loaded without being shown to the agent.
 
+Avoid two classes of one name from different class loaders in one JVM, for example a test that loads the program with
+a loader of its own while another copy is on the class path. JMC gives the static fields of only one of them their
+first values again at the start of an execution; the other keeps the values of the execution before. Under `jmt`, the
+two also count as one class: a read of a static field can return what was written to the other one. There is no
+message, and a check can report a failure that Java does not have, or miss one. The repair is planned for 6 January
+2027.
+
 Until JMC handles the first use of a class in every case, prefer the first remedy. Under `jmt` it helps for a class that
 is not instrumented; an instrumented one can be refused with and without it. Put the call into a static initialiser of
 the test class (with the launcher, of the program class): JMC does not run `@BeforeAll` methods for its own tests. The
