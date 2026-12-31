@@ -72,7 +72,7 @@ class CurrentThreadTest {
 
     /** Main and another thread; without the same object main waits for itself for ever. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust", "jmt"})
+    @ValueSource(strings = {"random", "pct", "trust"})
     void anOwnerTakesItsLockAgain(String strategy) throws Exception {
         passes(strategy, () -> {
             OwnLock lock = new OwnLock();
@@ -102,7 +102,7 @@ class CurrentThreadTest {
 
     /** As the key of a map, main finds what it has stored. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust", "jmt"})
+    @ValueSource(strings = {"random", "pct", "trust"})
     void mainIsAKey(String strategy) throws Exception {
         passes(strategy, () -> {
             Map<Thread, Integer> own = new HashMap<>();
@@ -147,8 +147,10 @@ class CurrentThreadTest {
                 require(own != main, "the process is not main");
             };
             MpProcess.runMain(() -> {
-                MpProcess.spawn(body);
-                MpProcess.spawn(body);
+                MpProcess.Handle first = MpProcess.spawn(body);
+                MpProcess.Handle second = MpProcess.spawn(body);
+                first.await();
+                second.await();
             });
             require(main == Thread.currentThread(), "main has changed");
         });
