@@ -568,16 +568,19 @@ the class for the first time at the same moment. The initialiser of an enum, or 
 runs once, before the check, and the check says nothing about what it does. An initialiser that creates or starts a
 thread, or gives a task to a pool, cannot run before the check.
 
-Two repairs are planned. On 6 January 2027, `trust` with `jmcManagedStatics=on` is to explore which thread initialises
-a class while the others wait. On 11 January 2027, `jmt` with the same option is to run such an initialiser again in
-every execution, in the thread that first uses the class, if no other started thread is unfinished at that point;
-otherwise the check ends with "not supported". Neither covers the initialiser of an enum, of an interface or of a
-class that is not instrumented. If it has steps inside the check, `jmt` ends with "not supported". So does `trust`
-with `jmcManagedStatics=on`, except for a class outside the instrumented packages; for such a class, and without the
-option, it can hang or end with "did not repeat an execution". Under `random`, `pct` and `fair-pct`, with and without
-the option, only the execution that uses the class first has these steps; without the option, later executions have
-those of an instrumented interface at their start. With the option, the check ends with "not supported" if such an
-initialiser inside the packages uses a class that JMC initialises in every execution.
+If two threads are the first to use a class with a static initialiser, `trust` does not explore which of them comes
+first: the check can hang, end with "not supported", or end as completed after a part of the executions. A repair in
+which `trust` with `jmcManagedStatics=on` explores which thread initialises the class while the others wait has no
+date yet. On 6 January 2027, `trust` without the option is to end such a check with "not supported" instead of
+hanging. On 11 January 2027, `jmt` with the option is to run an initialiser again in every execution, in the thread
+that first uses the class, if no other started thread is unfinished at that point; otherwise the check ends with "not
+supported". None of this covers the initialiser of an enum, of an interface or of a class that is not instrumented. If
+it has steps inside the check, `jmt` ends with "not supported". So does `trust` with `jmcManagedStatics=on`, except
+for a class outside the instrumented packages; for such a class, and without the option, it can hang or end with "did
+not repeat an execution". Under `random`, `pct` and `fair-pct`, with and without the option, only the execution that
+uses the class first has these steps; without the option, later executions have those of an instrumented interface at
+their start. With the option, the check ends with "not supported" if such an initialiser inside the packages uses a
+class that JMC initialises in every execution.
 
 If two threads are the first to use an enum, or a class outside the instrumented packages, `trust` can run only the
 execution in which one of them initialises it, and end as completed. This holds with and without the option, and also
