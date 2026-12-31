@@ -109,6 +109,7 @@ class CurrentThreadTest {
             own.put(Thread.currentThread(), 1);
             own.merge(Thread.currentThread(), 1, Integer::sum);
             require(own.size() == 1 && own.get(Thread.currentThread()) == 2, "entries: " + own.size());
+            require(Thread.currentThread().getId() == Thread.currentThread().getId(), "two ids");
         });
     }
 
@@ -144,6 +145,7 @@ class CurrentThreadTest {
             Runnable body = () -> {
                 Thread own = Thread.currentThread();
                 require(own == Thread.currentThread(), "two objects in one process");
+                require(own.getId() == Thread.currentThread().getId(), "two ids of one process");
                 require(own != main, "the process is not main");
             };
             MpProcess.runMain(() -> {
