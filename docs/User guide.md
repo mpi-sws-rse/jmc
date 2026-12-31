@@ -569,12 +569,15 @@ every execution, in the thread that first uses the class, if no other started th
 otherwise the check ends with "not supported". Neither covers the initialiser of an enum, of an interface or of a
 class that is not instrumented. If it has steps inside the check, `jmt` ends with "not supported". So does `trust`
 with `jmcManagedStatics=on`, except for a class outside the instrumented packages; for such a class, and without the
-option, it can hang, end with "did not repeat an execution", or end as completed although an execution is missing: if
-two threads are the first to use a class outside the packages, `trust` can miss that the other one comes first. Under
-`random`, `pct` and `fair-pct`, with and without the option, only the execution that uses the class first has these
-steps; without the option, later executions have those of an instrumented interface at their start. With the option,
-the check ends with "not supported" if such an initialiser inside the packages uses a class that JMC initialises in
-every execution.
+option, it can hang or end with "did not repeat an execution". Under `random`, `pct` and `fair-pct`, with and without
+the option, only the execution that uses the class first has these steps; without the option, later executions have
+those of an instrumented interface at their start. With the option, the check ends with "not supported" if such an
+initialiser inside the packages uses a class that JMC initialises in every execution.
+
+If two threads are the first to use a class outside the instrumented packages, `trust` can run only the execution in
+which one of them initialises it, and end as completed. This holds with and without the option, and also if the
+initialiser has no steps. If the initialiser starts a thread, `random` and `pct` can hang too. If the class is loaded
+before the check, neither happens, but the check then says nothing about which thread initialises it.
 
 Two more uses of static initialisers end a check with "not supported":
 
