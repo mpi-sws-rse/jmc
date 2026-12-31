@@ -417,6 +417,56 @@ public class MpCleanupMemoryCheckTest {
                 () -> assertTrue(Created.creator != Thread.currentThread(), "initialised by main")));
     }
 
+    /** An enum whose initialiser records the thread that runs it. */
+    private enum CreatedOnce {
+        ONLY;
+
+        static final Object CREATOR = Thread.currentThread();
+    }
+
+    /**
+     * JMC does not initialise an enum again, so an enum would keep the thread that the {@code finally} block's first
+     * use recorded. It cannot: a static field of an enum that holds an object which can change is refused, as one
+     * that is not final is. The same refusal comes where classes are initialised at their first use.
+     */
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void enumInitialiserRecordingItsThread_isRefused() {
+        failsWith("cleanup-enum-initialiser-thread", "not supported: enum " + CreatedOnce.class.getName()
+                + " has the static field CREATOR that can change", () -> program(
+                () -> assertTrue(CreatedOnce.CREATOR == Thread.currentThread(), "initialised here"),
+                () -> assertTrue(CreatedOnce.CREATOR != Thread.currentThread(), "initialised by main")));
+    }
+
+    /** A static flag for {@link CopiedOnce}. */
+    private static final class LaterForTheEnum {
+        static boolean done = Boolean.parseBoolean("false");
+    }
+
+    /** An enum whose initialiser copies the flag into a field that cannot change. */
+    private enum CopiedOnce {
+        ONLY;
+
+        static final boolean SEEN = LaterForTheEnum.done;
+    }
+
+    /**
+     * Pins a documented limit, a pass that should fail: JMC does not initialise an enum again, so it keeps what the
+     * {@code finally} block's first use copied. In the program main sets the flag and then runs the initialiser, which
+     * copies true, and main's assertion fails; in the check the old value stays copied, and the check passes.
+     */
+    @RefusedAtFirstUse("LaterForTheEnum")
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void enumInitialiserCopyingTooEarly_isNotNoticed() throws Exception {
+        JmcModelCheckerReport r = check("cleanup-enum-initialiser-copies-early", () -> program(
+                () -> assertTrue(!CopiedOnce.SEEN, "not set yet"), () -> {
+                    LaterForTheEnum.done = true;
+                    assertTrue(!CopiedOnce.SEEN, "copied after main has set the flag");
+                }));
+        assertEquals(1, r.getTotalIterations());
+    }
+
     /** A static flag. */
     private static final class Later {
         static boolean done = Boolean.parseBoolean("false");
