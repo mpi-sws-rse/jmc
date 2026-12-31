@@ -674,12 +674,15 @@ Random numbers of Java itself are chosen by no strategy:
   `SecureRandom`, they differ in each execution. `trust`, `must`, `jmt` and `mp-state`, and those built on them, repeat
   executions and end the check with "not supported" and the name of the call, also if `setSeed` follows. Under the other
   strategies a check tries the numbers that happen to come, and a failure that depends on them may not come again.
+  If a static initializer makes the call, a check ends so only if the program uses the class, or another class whose
+  static fields the initializer writes or takes objects from; that an earlier test has used the class does not matter.
 - `UUID.randomUUID()` is allowed. Under the strategies that repeat executions the result states the assumption that the
   values of random UUIDs do not matter (see "What a result assumes").
 
 **Not noticed:** random numbers that a library draws from a generator of its own, such as Kotlin's `Random`; a seed that
 differs in each execution, such as `new Random(System.nanoTime())`; `System.identityHashCode` and the hash code of an object
-whose class does not define one; and a generator that lives on from one execution to the next, for example in an enum.
+whose class does not define one; a generator that a static initializer leaves only in an object of the JDK, such as the
+system properties; and a generator that lives on from one execution to the next, for example in an enum.
 
 ## Objects of the JDK that threads share
 

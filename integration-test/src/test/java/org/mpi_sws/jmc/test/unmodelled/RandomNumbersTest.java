@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -16,9 +17,14 @@ import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 
 /** A strategy that repeats executions refuses random numbers of Java that no seed determines, by name. */
 class RandomNumbersTest {
+
+    private static final String SOURCE = RandomNumberPrograms.class.getName() + "$Source";
+
+    private static final String GIVER = RandomNumberPrograms.class.getName() + "$Giver";
 
     private static JmcModelCheckerReport check(String strategy, Runnable program) throws JmcCheckerException {
         return new JmcModelChecker(
@@ -100,6 +106,57 @@ class RandomNumbersTest {
         assertDoesNotThrow(() -> check("random", program));
         String message = assertThrows(JmcCheckerException.class, () -> check("trust", program)).getMessage();
         assertTrue(message.contains("code of the program on a thread that JMC does not control"), message);
+    }
+
+    private static final List<String> REPEATING = List.of("trust", "must", "mp-state");
+
+    private static void assertRefused(String strategy, String program, String ofClass) {
+        String message =
+                assertThrows(
+                                JmcCheckerException.class,
+                                () -> check(strategy, () -> RandomNumberPrograms.run(program)),
+                                strategy + ", " + program)
+                        .getMessage();
+        assertTrue(message.contains("not supported: new java.util.Random(): its random numbers differ"), message);
+        assertTrue(message.contains(ofClass), strategy + ", " + program + ": " + message);
+    }
+
+    @Test
+    void aClassThatOnlyAnEarlierTestHasUsed() {
+        assumeFalse(
+                "on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)),
+                "a class that a test has used outside a check is refused by another rule");
+        // The JVM initializes them here, outside a check; each check runs the initializers again.
+        for (String program : List.of("source", "reader", "giver")) {
+            RandomNumberPrograms.run(program);
+        }
+        for (String strategy : REPEATING) {
+            assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
+            assertRefused(strategy, "source", "the static initializer of class " + SOURCE);
+            assertRefused(strategy, "source by reflection", "the static initializer of class " + SOURCE);
+            assertRefused(strategy, "reader", "the static initializer of class " + SOURCE);
+            assertRefused(strategy, "registry", "the static initializer of class " + GIVER);
+            assertRefused(strategy, "last of the registry", "the static initializer of class " + GIVER);
+            assertDoesNotThrow(() -> check("random", () -> RandomNumberPrograms.run("source")));
+            assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
+        }
+    }
+
+    @Test
+    void aClassThatOnlyAnEarlierCheckHasUsed() {
+        assertDoesNotThrow(() -> check("random", () -> RandomNumberPrograms.run("used in a check")));
+        for (String strategy : REPEATING) {
+            assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
+            assertRefused(strategy, "used in a check", "");
+            assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"trust", "must", "mp-state"})
+    void aClassThatTheRefusedCheckWasTheFirstToUse(String strategy) {
+        assertRefused(strategy, "first use by " + strategy, "");
+        assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")));
     }
 
     @Test

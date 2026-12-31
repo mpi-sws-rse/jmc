@@ -23,6 +23,77 @@ public final class RandomNumberPrograms {
         private static final long serialVersionUID = 1L;
     }
 
+    /** Only an earlier check or test uses it. */
+    static final class Source {
+        static final Random RANDOM = new Random();
+
+        private Source() {}
+    }
+
+    /** Has a number of the class before. */
+    static final class Reader {
+        static final int NUMBER = Source.RANDOM.nextInt();
+
+        private Reader() {}
+    }
+
+    /** Holds what other classes give it. */
+    static final class Registry {
+        static final List<Random> GENERATORS = new ArrayList<>();
+        static Random last = new Random(5);
+
+        private Registry() {}
+    }
+
+    /** Leaves its generators in the class before. */
+    static final class Giver {
+        static final int COUNT = give();
+
+        private Giver() {}
+
+        private static int give() {
+            Registry.GENERATORS.add(new Random());
+            Registry.last = new Random();
+            return Registry.GENERATORS.size();
+        }
+    }
+
+    /** Only one check uses it, and is the first to do so. */
+    static final class UsedInACheck {
+        static final Random RANDOM = new Random();
+
+        private UsedInACheck() {}
+    }
+
+    /** Only a check under trust uses it. */
+    static final class FirstByTrust {
+        static final Random RANDOM = new Random();
+
+        private FirstByTrust() {}
+    }
+
+    /** Only a check under must uses it. */
+    static final class FirstByMust {
+        static final Random RANDOM = new Random();
+
+        private FirstByMust() {}
+    }
+
+    /** Only a check under mp-state uses it. */
+    static final class FirstByState {
+        static final Random RANDOM = new Random();
+
+        private FirstByState() {}
+    }
+
+    private static Object byReflection(Class<?> type, String field) {
+        try {
+            return type.getDeclaredField(field).get(null);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private interface SerializableSupplier<T> extends Supplier<T>, Serializable {}
 
     private static List<Integer> numbers() {
@@ -80,6 +151,16 @@ public final class RandomNumberPrograms {
                     // the check still ends with it
                 }
             }
+            case "source" -> Source.RANDOM.nextInt();
+            case "source by reflection" -> ((Random) byReflection(Source.class, "RANDOM")).nextInt();
+            case "reader" -> Integer.toString(Reader.NUMBER);
+            case "registry" -> Registry.GENERATORS.get(0).nextInt();
+            case "last of the registry" -> Registry.last.nextInt();
+            case "used in a check" -> UsedInACheck.RANDOM.nextInt();
+            case "first use by trust" -> FirstByTrust.RANDOM.nextInt();
+            case "first use by must" -> FirstByMust.RANDOM.nextInt();
+            case "first use by mp-state" -> FirstByState.RANDOM.nextInt();
+            case "giver" -> Integer.toString(Giver.COUNT);
             case "randomUUID" -> UUID.randomUUID();
             case "::randomUUID" -> {
                 Supplier<UUID> id = UUID::randomUUID;

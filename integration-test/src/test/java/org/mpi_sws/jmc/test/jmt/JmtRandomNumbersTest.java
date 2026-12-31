@@ -70,6 +70,20 @@ public class JmtRandomNumbersTest {
         refused("caught", "new java.util.Random()");
     }
 
+    /** The initializer of the class runs again in every later check; only a check that uses the class is refused. */
+    @Test
+    public void aClassThatOnlyAnEarlierTestHasUsed() throws Exception {
+        RandomNumberPrograms.run("reader");
+        for (String strategy : STRATEGIES) {
+            assertEquals(1, check(strategy, "seeds").getTotalIterations(), strategy);
+        }
+        refused("source", "new java.util.Random()");
+        refused("reader", "new java.util.Random()");
+        for (String strategy : STRATEGIES) {
+            assertEquals(1, check(strategy, "seeds").getTotalIterations(), strategy);
+        }
+    }
+
     @Test
     public void aFixedSeedIsAllowed() throws Exception {
         for (String strategy : STRATEGIES) {

@@ -15,17 +15,22 @@ public final class JmcRandomNumbers {
     private JmcRandomNumbers() {}
 
     /**
-     * Refuses a call under a strategy that repeats executions.
+     * Refuses a call under a strategy that repeats executions. In a static initializer that JMC runs again at the
+     * start of an execution, the call is refused only if the execution uses what the initializer has made: the class
+     * can be one that only an earlier check or test has used.
      *
      * @param name the name of the call
      */
     public static void beforeUnseeded(String name) {
         // A thread that JMC does not control is refused as such.
         if (repeats() && !JmcRuntime.isUncontrolled()) {
-            JmcRefusal.refuse(
+            String refusal =
                     name
                             + ": its random numbers differ in each execution, and the strategy has to repeat"
-                            + " executions; use a java.util.Random with a fixed seed");
+                            + " executions; use a java.util.Random with a fixed seed";
+            if (!StaticInitOrder.randomNumbersAgain(refusal)) {
+                JmcRefusal.refuse(refusal);
+            }
         }
     }
 
@@ -37,7 +42,8 @@ public final class JmcRandomNumbers {
         }
     }
 
-    private static boolean repeats() {
+    /** Whether the calling thread is in an execution of a strategy that repeats executions. */
+    static boolean repeats() {
         if (!JmcRefusal.inACheck() || JmcRuntime.isBetweenExecutions()) {
             return false;
         }
