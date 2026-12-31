@@ -348,8 +348,8 @@ public final class StaticInitOrder {
     }
 
     /**
-     * Called when the initializer of a class that the JVM runs has ended. After a throwable,
-     * {@link #failed} calls it.
+     * Called when the initializer of a class that the JVM runs has ended; after a throwable, {@link #failed} is
+     * called in its place.
      *
      * @param type the class
      */
