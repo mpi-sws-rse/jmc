@@ -528,33 +528,31 @@ There are two remedies:
 - Give the agent the option `jmcManagedStatics=on`, for example
   `-javaagent:jmc-agent.jar=instrumentingPackages=com.example,jmcManagedStatics=on,jmcRuntimeJarPath=jmc.jar`. Every
   execution then initialises such a class at its first use. The option is new: it works with `trust`, `random`, `pct`
-  and `fair-pct`; with the Gradle plugin, set `managedStatics = true` in the `jmc` block. With the option, an ordinary
-  test that is not a check cannot use an instrumented class with a static initializer before an execution has
+  and `fair-pct`; with the Gradle plugin, set `managedStatics = true` in the `jmc` block. The released agent 0.3.0,
+  the plugin's default, ignores the option without a message: set `version` to a later one. With the option, an
+  ordinary test that is not a check cannot use an instrumented class with a static initializer before an execution has
   initialised it; the use ends with "not supported". Much of what it cannot handle ends with "not supported", for
-  example an
-  interface with a field that is not a constant, or under `trust` a class that is first used after a thread was started
-  and then used by a second thread, main included. The static fields of an enum, and of a class that is not instrumented,
-  keep their values from one execution to the next; a check that uses one of an enum that can change ends with "not
-  supported" (see the paragraph on enums). A check also ends with "not supported" once a
-  class outside the instrumented packages has been loaded that reads or writes a static field of a
-  class inside them: that access would not initialise the class. The message names the class; have
-  it instrumented too. The JVM does not show the agent a class that is loaded while another class
-  is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
-  or if it is outside them and a class loader of the program defines it or it has no class file;
-  the message says so, and loading the class before the check starts avoids it, unless the
-  program makes a new class loader in every execution. One on the class
-  path is read then and refused only for such an access; classes that Java generates for
-  reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a class
-  outside the packages; an access from a class of the packages `org.apache.logging.log4j` or
-  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
-  inside the default scope that was loaded without being shown to the agent.
+  example an interface with a field that is not a constant, or under `trust` a class that is first used after a thread
+  was started and then used by a second thread, main included. The static fields of an enum, and of a class that is
+  not instrumented, keep their values from one execution to the next; a check that uses one of an enum that can change
+  ends with "not supported" (see the paragraph on enums). A check also ends with "not supported" once a class outside
+  the instrumented packages has been loaded that reads or writes a static field of a class inside them: that access
+  would not initialise the class. The message names the class; have it instrumented too. The JVM does not show the
+  agent a class that is loaded while another class is being loaded. Such a class ends the check as well if it is
+  inside the instrumented packages, or if it is outside them and a class loader of the program defines it or it has no
+  class file; the message says so, and loading the class before the check starts avoids it, unless the program makes a
+  new class loader in every execution. One on the class path is read then and refused only for such an access; classes
+  that Java generates for reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a
+  class outside the packages; an access from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm`
+  that the agent was not shown; and, if no packages are named, a class inside the default scope that was loaded
+  without being shown to the agent.
 
 Avoid two classes of one name from different class loaders in one JVM, for example a test that loads the program with
-a loader of its own while another copy is on the class path. JMC gives the static fields of only one of them their
-first values again at the start of an execution; the other keeps the values of the execution before. Under `jmt`, the
-two also count as one class: a read of a static field can return what was written to the other one. There is no
-message, and a check can report a failure that Java does not have, or miss one. The repair is planned for 6 January
-2027.
+a loader of its own while another copy is on the class path. Without `jmcManagedStatics=on`, JMC gives the static
+fields of only one of them their first values again at the start of an execution; the other keeps the values of the
+execution before. Under `jmt`, the two also count as one class: a read of a static field can return a value of the
+other one. There is usually no message, and a check can report a failure that Java does not have, or miss one. The
+repair is planned for 6 January 2027.
 
 Until JMC handles the first use of a class in every case, prefer the first remedy. Under `jmt` it helps for a class that
 is not instrumented; an instrumented one can be refused with and without it. Put the call into a static initialiser of
@@ -613,9 +611,9 @@ them. A final field declared with a type of `java.util.concurrent` (other than `
 field. Keep such state in an object that the program makes in every execution. What the static initialiser of an enum
 does to constants in its own thread, also through the methods it calls, is not refused. This is about the state of
 constants only: if the initialiser calls instrumented code that has steps, `jmt`, and `trust` with
-`jmcManagedStatics=on`, end the check with "not supported". It happens once in the JVM, where Java does it once in
-every run of the program: a value that the initialiser computes from something an execution can change, such as a
-static field of another class, stays as the first execution computed it, and nothing tells you; only with
+`jmcManagedStatics=on`, end the check with "not supported". The initialiser runs once in the JVM, where Java runs it
+once in every run of the program: a value that the initialiser computes from something an execution can change, such
+as a static field of another class, stays as the first execution computed it, and nothing tells you; only with
 `jmcManagedStatics`, and only if the value comes from a static field of an instrumented class that JMC initialises,
 the check ends as not supported. What another thread does in that time is refused. An object of a class of the program
 without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your own that
@@ -665,12 +663,14 @@ of the running check has started the thread that tried. Give such tests a JVM of
 the check itself (`timeout` of the configuration). A program that starts a check on one of its
 threads that JMC controls fails its own check.
 
-A test can call instrumented code before a check, between two checks and after the last one, for example to prepare the
-input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in it.
-`Random` and `ThreadLocalRandom` give random numbers there. Locks and `synchronized` exclude the threads of the test from
-each other, and the operations of the atomic classes are atomic. A `ReentrantReadWriteLock` keeps two readers apart there
-too. Classes that JMC refuses as a whole in a check, such as `Semaphore` or `LockSupport`, work too. A single method that
-JMC refuses on a class that it replaces, such as `tryLock` of a read-write lock, throws an exception there as well.
+A test can call instrumented code before a check, between two checks and after the last one, for example to prepare
+the input. That code runs as plain Java: its steps are no part of any execution, and no strategy chooses anything in
+it. With `jmcManagedStatics=on`, such code cannot use a class with a static initialiser that no execution has
+initialised yet: that use ends with "not supported". `Random` and `ThreadLocalRandom` give random numbers there. Locks
+and `synchronized` exclude the threads of the test from each other, and the operations of the atomic classes are
+atomic. A `ReentrantReadWriteLock` keeps two readers apart there too. Classes that JMC refuses as a whole in a check,
+such as `Semaphore` or `LockSupport`, work too. A single method that JMC refuses on a class that it replaces, such as
+`tryLock` of a read-write lock, throws an exception there as well.
 
 Creating or starting an instrumented thread, giving a task to a thread pool, `Object.wait`, `Condition.await`, `join` and
 `tryLock` with a time limit need the scheduler. Outside a check they throw `JmcUnsupportedFeatureException` ("not
