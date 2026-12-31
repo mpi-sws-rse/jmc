@@ -41,7 +41,7 @@ public class StaticInitWithoutFieldAccessesTest {
      * Whether the agent of this JVM leaves field accesses as they are. Reads the option as the
      * agent does: without regard to case, and with a hyphen for an underscore.
      */
-    private static boolean fieldAccessesAreLeftOut() {
+    static boolean fieldAccessesAreLeftOut() {
         String option = "instrumentationLevel=";
         return ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
                 .filter(argument -> argument.startsWith("-javaagent:"))

@@ -251,12 +251,14 @@ What a library does with threads of its own is described under "Threads that JMC
 
 ## What a result assumes
 
-Three uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
+Four uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
 check finds no failure, the log says "completed, assuming ..." with the assumption, and
 `JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes:
 
 - numbers from `ThreadLocalRandom`: each thread or pool task gets one fixed sequence;
 - `UUID.randomUUID()` under a strategy that repeats executions: the values of random UUIDs do not matter;
+- under such a strategy, random numbers without a seed in a static initializer that an earlier test in the JVM has run:
+  the program does not use them;
 - under `jmt`, lookups and `putIfAbsent` of a `ConcurrentHashMap` after the program has made a thread: each call is one
   action in the order Java gives the volatile accesses and the locks.
 
@@ -674,15 +676,16 @@ Random numbers of Java itself are chosen by no strategy:
   `SecureRandom`, they differ in each execution. `trust`, `must`, `jmt` and `mp-state`, and those built on them, repeat
   executions and end the check with "not supported" and the name of the call, also if `setSeed` follows. Under the other
   strategies a check tries the numbers that happen to come, and a failure that depends on them may not come again.
-  If a static initializer makes the call, a check ends so only if the program uses the class, or another class whose
-  static fields the initializer writes or takes objects from; that an earlier test has used the class does not matter.
+  If an earlier test in the JVM has used a class whose static initializer makes the call, JMC runs that initializer
+  again in each execution, whether the program uses the class or not. A check that JMC sees using it, or a class whose
+  static fields the initializer writes or takes objects from, ends as above; any other result states the assumption that
+  the program does not use what the initializer has made.
 - `UUID.randomUUID()` is allowed. Under the strategies that repeat executions the result states the assumption that the
   values of random UUIDs do not matter (see "What a result assumes").
 
 **Not noticed:** random numbers that a library draws from a generator of its own, such as Kotlin's `Random`; a seed that
 differs in each execution, such as `new Random(System.nanoTime())`; `System.identityHashCode` and the hash code of an object
-whose class does not define one; a generator that a static initializer leaves only in an object of the JDK, such as the
-system properties; and a generator that lives on from one execution to the next, for example in an enum.
+whose class does not define one; and a generator that lives on from one execution to the next, for example in an enum.
 
 ## Objects of the JDK that threads share
 

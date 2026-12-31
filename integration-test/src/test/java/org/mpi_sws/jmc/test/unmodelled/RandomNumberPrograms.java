@@ -30,7 +30,17 @@ public final class RandomNumberPrograms {
         private Source() {}
     }
 
-    /** Has a number of the class before. */
+    /** The agent leaves enums out. */
+    enum Kind {
+        ONE,
+        TWO;
+
+        int number() {
+            return Source.RANDOM.nextInt();
+        }
+    }
+
+    /** Has a number of the class Source. */
     static final class Reader {
         static final int NUMBER = Source.RANDOM.nextInt();
 
@@ -152,6 +162,13 @@ public final class RandomNumberPrograms {
                 }
             }
             case "source" -> Source.RANDOM.nextInt();
+            case "source by an enum" -> Kind.ONE.number();
+            case "switch on an enum" -> {
+                switch (Kind.TWO) {
+                    case ONE -> Integer.toString(1);
+                    default -> Integer.toString(2);
+                }
+            }
             case "source by reflection" -> ((Random) byReflection(Source.class, "RANDOM")).nextInt();
             case "reader" -> Integer.toString(Reader.NUMBER);
             case "registry" -> Registry.GENERATORS.get(0).nextInt();

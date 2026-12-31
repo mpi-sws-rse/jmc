@@ -263,7 +263,10 @@ public final class StaticInitOrder {
     /** Whether {@link #NUMBERS} has an element. */
     private static volatile boolean anyNumbers;
 
-    /** Whether the agent tells of the accesses to static fields: it then tells of the start of initializers too. */
+    /**
+     * Whether the agent tells of the accesses to static fields. It then tells of the end of each initializer that is
+     * run again; without the accesses, only of the tables of switches on enums ({@link #endForGood}).
+     */
     private static volatile boolean accessesSeen;
 
     /** Whether {@link #INTERFACES} has an element. */
@@ -277,7 +280,6 @@ public final class StaticInitOrder {
      * @param type the class
      */
     public static void begin(Class<?> type) {
-        accessesSeen = true;
         Frame frame = new Frame(type);
         frame.late = Generation.beginsLate();
         if (frame.late) {
@@ -352,6 +354,11 @@ public final class StaticInitOrder {
      * @param type the class
      */
     public static void end(Class<?> type) {
+        accessesSeen = true;
+        ended(type);
+    }
+
+    private static void ended(Class<?> type) {
         ArrayDeque<Frame> stack = RUNNING.get();
         boolean begun = false;
         for (Frame frame : stack) {
@@ -376,7 +383,7 @@ public final class StaticInitOrder {
      * @param type the class
      */
     public static void endForGood(Class<?> type) {
-        end(type);
+        ended(type);
         if (BEGUN_LATE.contains(type)) {
             synchronized (WAITING) {
                 BEGUN_LATE.remove(type);
@@ -566,11 +573,6 @@ public final class StaticInitOrder {
     /** Called before the runtime runs the initializers again. */
     static void beforeRunningAgain() {
         executions.incrementAndGet();
-        if (anyNumbers) {
-            anyNumbers = false;
-            NUMBERS.clear();
-            NUMBER_FIELDS.clear();
-        }
         synchronized (WAITING) {
             // In Java each run of the program initializes the class anew.
             WAITING.addAll(LOST);
@@ -591,6 +593,11 @@ public final class StaticInitOrder {
             for (Map.Entry<Class<?>, String> entry : FOUND.entrySet()) {
                 markWrong(entry.getKey(), entry.getValue());
             }
+        }
+        if (anyNumbers) {
+            anyNumbers = false;
+            NUMBERS.clear();
+            NUMBER_FIELDS.clear();
         }
     }
 
@@ -911,8 +918,11 @@ public final class StaticInitOrder {
      * Called before random numbers that no seed determines, under a strategy that repeats executions. If the calling
      * thread runs an initializer again, the numbers matter only if the execution uses what the initializer has made.
      * Its class is noted, with the classes of which it has written a static field or read one that holds an object:
-     * what it has made can be reached through them. Not seen is what it leaves only in an object of the JDK that no
-     * static field of the program holds, such as the system properties.
+     * what it has made can be reached through them.
+     *
+     * <p>A use can stay unseen: by a class that the agent leaves out, through another field that holds the same object,
+     * or through an object of the JDK. The result therefore states the assumption that the program does not use what
+     * the initializer has made.
      *
      * @param refusal the text of the refusal
      * @return whether the class is noted; otherwise the caller refuses the numbers
@@ -922,6 +932,13 @@ public final class StaticInitOrder {
         if (again == null || !accessesSeen) {
             return false;
         }
+        String assumption =
+                "the program does not use the random numbers that the static initializer of class "
+                        + again.getName()
+                        + " makes (an earlier test in the JVM has used the class)";
+        CheckAssumptions.note(assumption);
+        // For a check whose executions run in other JVMs, which hand on the limits only.
+        CheckLimits.note("The result assumes that " + assumption + ".");
         String text = refusal + " (called by the static initializer of class ";
         noteNumbers(again, text + again.getName() + ")");
         // Those that the JVM runs inside it.
@@ -945,6 +962,21 @@ public final class StaticInitOrder {
         }
     }
 
+    /** The text of {@link #NUMBERS} for the class that declares a field, whichever loader has it, or the empty text. */
+    private static String numbersIn(String owner, String name) {
+        for (Class<?> type : NUMBERS.keySet()) {
+            Class<?> declaring =
+                    type.getName().equals(owner.replace('/', '.'))
+                            ? declaring(type, name)
+                            : declaring(owner, name, type.getClassLoader());
+            String refusal = declaring == null ? null : NUMBERS.get(declaring);
+            if (refusal != null) {
+                return refusal;
+            }
+        }
+        return "";
+    }
+
     /**
      * Called at every access to a static field. Refuses the check if the field can hold what {@link
      * #randomNumbersAgain} has noted. An initializer that is run again hands it on instead.
@@ -965,7 +997,7 @@ public final class StaticInitOrder {
         if (refusal == null) {
             LOOKING.set(Boolean.TRUE);
             try {
-                refusal = textOf(NUMBERS, owner, name);
+                refusal = numbersIn(owner, name);
             } finally {
                 LOOKING.remove();
             }
@@ -984,7 +1016,13 @@ public final class StaticInitOrder {
         }
         String own = NUMBERS.get(type);
         if (own != null && (write || !isValue(descriptor))) {
-            Class<?> declaring = declaring(owner, name, type.getClassLoader());
+            LOOKING.set(Boolean.TRUE);
+            Class<?> declaring;
+            try {
+                declaring = declaring(owner, name, type.getClassLoader());
+            } finally {
+                LOOKING.remove();
+            }
             if (declaring != null) {
                 noteNumbersOf(declaring, own);
             }
@@ -1090,7 +1128,7 @@ public final class StaticInitOrder {
         if (WRONG.isEmpty()) {
             return;
         }
-        String refusal = FIELDS.computeIfAbsent(owner + '#' + name, key -> textOf(WRONG, owner, name));
+        String refusal = FIELDS.computeIfAbsent(owner + '#' + name, key -> wrong(owner, name));
         if (refusal.isEmpty()) {
             return;
         }
@@ -1139,10 +1177,9 @@ public final class StaticInitOrder {
     }
 
     /** Returns the text of the refusal if the field belongs to a class with wrong values. */
-    /** The text that a map has for the class that declares a field, or the empty text. */
-    private static String textOf(Map<Class<?>, String> texts, String owner, String name) {
+    private static String wrong(String owner, String name) {
         String dotted = owner.replace('/', '.');
-        for (Map.Entry<Class<?>, String> entry : texts.entrySet()) {
+        for (Map.Entry<Class<?>, String> entry : WRONG.entrySet()) {
             Class<?> type = entry.getKey();
             Class<?> named = type.getName().equals(dotted) ? type : null;
             Class<?> declaring =
@@ -1150,7 +1187,7 @@ public final class StaticInitOrder {
                             ? declaring(named, name)
                             : declaring(owner, name, type.getClassLoader());
             if (declaring != null) {
-                String refusal = texts.get(declaring);
+                String refusal = WRONG.get(declaring);
                 return refusal == null ? "" : refusal;
             }
             if (named != null) {
