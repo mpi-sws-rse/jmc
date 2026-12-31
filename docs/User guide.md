@@ -766,6 +766,8 @@ first to use an instrumented class, for example through a static method of a sub
 argument that the constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of
 the program that JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen
 under `random`, `pct`, `fair-pct` and `trust`; `trust` refuses some of these programs. Instrument such subclasses too.
+Without the option, `random`, `pct` and `fair-pct` gave Java's values for programs of this kind with two threads. `trust`
+gave no wrong value, but most of its checks did not end, or ended as no result about the program.
 
 The same happens without a subclass if code that is not instrumented reads a static field of the class through
 `java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class with
