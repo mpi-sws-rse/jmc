@@ -493,7 +493,8 @@ every strategy, and when coverage is measured), JMC does not hand your array to 
 of your own if the call goes through a type of the JDK, such as `Collection` or `List`. It calls the method with an
 empty array and copies the result into the array of the caller, if it fits. If the method does not follow the contract
 of `Collection.toArray`, the program sees another result than in Java, without a message. The same happens if a
-collection of the JDK wraps yours, such as `Collections.unmodifiableCollection`.
+collection of the JDK wraps yours, such as `Collections.unmodifiableCollection`. The repair is planned for
+11 January 2027.
 
 ## Programs that do not repeat an execution
 
