@@ -6,6 +6,8 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
+import java.util.function.Supplier;
+
 /**
  * The name of a thread in one execution: of a {@link JmcThread}, of main, or of a thread of a pool
  * (see {@link JmcPoolNames}).
@@ -37,6 +39,9 @@ final class JmcThreadName {
 
     /** The thread that has the name now; null for main, whose thread is the checker's. */
     private Thread thread;
+
+    /** What {@code Thread.currentThread()} gives in main or in a thread of a pool; null before the first call. */
+    private JmcThread object;
 
     /** The name while there is no thread. */
     private String name;
@@ -103,6 +108,14 @@ final class JmcThreadName {
             main = new JmcThreadName("main", (String) null);
         }
         return main;
+    }
+
+    /** The object by which the program knows main or a thread of a pool, made at the first call. */
+    synchronized JmcThread object(Supplier<JmcThread> maker) {
+        if (object == null) {
+            object = maker.get();
+        }
+        return object;
     }
 
     /** The name, for JMC itself. */

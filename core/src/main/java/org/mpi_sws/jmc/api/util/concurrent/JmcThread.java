@@ -250,7 +250,8 @@ public class JmcThread extends Thread implements GenerationCarrier {
      *
      * <p>If the current thread is already a {@code JmcThread} it is returned directly; otherwise it is
      * wrapped in a non-initialized {@code JmcThread} (no runtime task is allocated — JMC methods must
-     * not be called on such a wrapper).
+     * not be called on such a wrapper). Main and each thread of a pool have one wrapper in an execution, as a program
+     * can compare the objects; for any other thread each call makes a new one.
      *
      * @return the current thread as a {@code JmcThread}
      */
@@ -258,9 +259,12 @@ public class JmcThread extends Thread implements GenerationCarrier {
         Thread t = Thread.currentThread();
         if (t instanceof JmcThread) {
             return (JmcThread) t;
-        } else {
-            return new JmcThread(t, false);
         }
+        JmcThreadName name = JmcPoolNames.ofWorker();
+        if (name == null && isMainTask()) {
+            name = JmcThreadName.ofMain();
+        }
+        return name == null ? new JmcThread(t, false) : name.object(() -> new JmcThread(t, false));
     }
 
     /**
