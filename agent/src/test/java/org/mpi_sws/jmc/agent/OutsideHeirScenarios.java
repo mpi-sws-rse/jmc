@@ -9,6 +9,7 @@ import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmcagentfixtures.heirs.HeirPrograms;
 import org.mpi_sws.jmcoutside.heirs.HeirUser;
+import org.mpi_sws.jmcoutside.heirs.KeptUser;
 import org.objectweb.asm.Opcodes;
 
 import java.io.ByteArrayInputStream;
@@ -26,8 +27,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
 
 /**
- * Programs with a subclass outside the agent's packages of a class inside them. Run only by {@link
- * OutsideHeirAgentTest}, one scenario per JVM. Output: one {@code KEY=value} line per fact, then
+ * Programs with a subclass outside the agent's packages of a class inside them, or with an outside
+ * class that uses one inside by reflection or a handle. Run only by {@link OutsideHeirAgentTest},
+ * one scenario per JVM. Output: one {@code KEY=value} line per fact, then
  * {@code DONE=1}. For each check the facts are its outcome, {@code pass} or the message of the
  * exception; the number of executions that were started; and the different values that the
  * executions gave, see {@link HeirPrograms#after}.
@@ -80,12 +82,12 @@ public final class OutsideHeirScenarios {
                     break;
                 case "loaded-first":
                     Class.forName("org.mpi_sws.jmcoutside.heirs.Heir", false, parent());
-                    check("FIRST", args[1], HeirUser::createPlain);
+                    check("FIRST", args[1], HeirUser::callInside);
                     break;
                 case "checks-before-and-after":
-                    check("FIRST", args[1], HeirUser::createPlain);
+                    check("FIRST", args[1], HeirUser::callInside);
                     check("SECOND", args[1], HeirUser::callMethod);
-                    check("THIRD", args[1], HeirUser::createPlain);
+                    check("THIRD", args[1], HeirUser::callInside);
                     break;
                 default:
                     IntSupplier use = use(args[0]);
@@ -128,7 +130,7 @@ public final class OutsideHeirScenarios {
             case "constants":
                 return HeirUser::createConstant;
             case "interface":
-                return HeirUser::createNumbers;
+                return HeirUser::readNumbers;
             case "enum":
                 return HeirUser::useShade;
             case "inside":
@@ -160,6 +162,22 @@ public final class OutsideHeirScenarios {
                                 .with(HAND_MIDDLE, plain(HAND_MIDDLE, BASE))
                                 .without(HAND_MIDDLE)
                                 .with(HAND_HEIR, heirOf(HAND_MIDDLE)));
+            case "reflected-method":
+                return KeptUser::invokeMethod;
+            case "reflected-constructor":
+                return KeptUser::newInstance;
+            case "method-handle":
+                return KeptUser::invokeHandle;
+            case "reflected-read":
+                return KeptUser::getField;
+            case "reflected-write":
+                return KeptUser::setField;
+            case "getter-handle":
+                return KeptUser::getByHandle;
+            case "variable-handle":
+                return KeptUser::getByVarHandle;
+            case "class-by-name":
+                return KeptUser::forName;
             default:
                 throw new IllegalArgumentException(program);
         }
@@ -298,70 +316,71 @@ public final class OutsideHeirScenarios {
      * @throws Exception if the record cannot be cleared
      */
     private static void decide() throws Exception {
-        // The subclass varies; the class inside has an initializer.
-        decide("CLINIT_ONLY", clinit(heir()), stateful());
-        decide("PLAIN_FIELD", heir().field(STATIC, "f", "I", null), stateful());
-        decide("FINAL_OBJECT", heir().field(STATIC_FINAL, "f", OBJECT_TYPE, null), stateful());
-        decide("FINAL_INT", heir().field(STATIC_FINAL, "f", "I", null), stateful());
-        decide("CONSTANT_NOT_FINAL", heir().field(STATIC, "f", "I", 5), stateful());
-        decide(
-                "CONSTANT_THEN_PLAIN",
-                heir().field(STATIC_FINAL, "f", "I", 5).field(STATIC, "g", "I", null),
-                stateful());
-        decide("CONSTANT_INT", heir().field(STATIC_FINAL, "f", "I", 5), stateful());
-        decide(
-                "CONSTANT_STRING",
-                heir().field(STATIC_FINAL, "f", "Ljava/lang/String;", "s"),
-                stateful());
-        decide("INSTANCE_FIELD", heir().field(Opcodes.ACC_PUBLIC, "f", "I", null), stateful());
+        // The subclass varies, which decides nothing; the class inside has an initializer.
         decide("NO_MEMBER", heir(), stateful());
+        decide("INSTANCE_FIELD", heir().field(Opcodes.ACC_PUBLIC, "f", "I", null), stateful());
+        decide("CONSTANT_INT", heir().field(STATIC_FINAL, "f", "I", 5), stateful());
+        decide("PLAIN_FIELD", heir().field(STATIC, "f", "I", null), stateful());
+        decide("CLINIT_ONLY", clinit(heir()), stateful());
 
         // The JVM loads no interface with such a superclass: only the flag is looked at here.
         int face = Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT;
-        decide("INTERFACE", clinit(source(face, HAND_HEIR, BARE)), stateful());
-        decide(
-                "ENUM",
-                clinit(source(CLASS | Opcodes.ACC_ENUM, HAND_HEIR, BARE)),
-                stateful());
+        decide("INTERFACE", source(face, HAND_HEIR, BARE), stateful());
+        decide("ENUM", source(CLASS | Opcodes.ACC_ENUM, HAND_HEIR, BARE), stateful());
 
-        // The class inside varies; the subclass has an initializer.
-        decide("BASE_NO_MEMBER", clinit(heir()), bareFile(source(CLASS, BARE, OBJECT)));
+        // The class inside varies.
+        decide("BASE_NO_MEMBER", heir(), bareFile(base()));
         decide(
-                "BASE_CONSTANT",
-                clinit(heir()),
-                bareFile(source(CLASS, BARE, OBJECT).field(STATIC_FINAL, "f", "I", 5)));
+                "BASE_INSTANCE_FIELD",
+                heir(),
+                bareFile(base().field(Opcodes.ACC_PUBLIC, "f", "I", null)));
+        decide(
+                "BASE_CONSTANT_INT",
+                heir(),
+                bareFile(base().field(STATIC_FINAL, "f", "I", 5)));
+        decide(
+                "BASE_CONSTANT_STRING",
+                heir(),
+                bareFile(base().field(STATIC_FINAL, "f", "Ljava/lang/String;", "s")));
+        decide(
+                "BASE_FINAL_INT",
+                heir(),
+                bareFile(base().field(STATIC_FINAL, "f", "I", null)));
         decide(
                 "BASE_FINAL_OBJECT",
-                clinit(heir()),
-                bareFile(source(CLASS, BARE, OBJECT).field(STATIC_FINAL, "f", OBJECT_TYPE, null)));
+                heir(),
+                bareFile(base().field(STATIC_FINAL, "f", OBJECT_TYPE, null)));
+        decide("BASE_PLAIN_FIELD", heir(), bareFile(base().field(STATIC, "f", "I", null)));
+        decide("BASE_CONSTANT_NOT_FINAL", heir(), bareFile(base().field(STATIC, "f", "I", 5)));
         decide(
-                "BASE_PLAIN_FIELD",
-                clinit(heir()),
-                bareFile(source(CLASS, BARE, OBJECT).field(STATIC, "f", "I", null)));
-        decide("BASE_WITHOUT_FILE", clinit(heir()), stateful().without(BARE));
+                "BASE_CONSTANT_THEN_PLAIN",
+                heir(),
+                bareFile(
+                        base().field(STATIC_FINAL, "f", "I", 5).field(STATIC, "g", "I", null)));
+        decide("BASE_WITHOUT_FILE", heir(), bareFile(base()).without(BARE));
 
         // Two steps up.
         decide(
                 "INSIDE_BETWEEN",
-                clinit(source(CLASS, HAND_HEIR, NEAR)),
+                source(CLASS, HAND_HEIR, NEAR),
                 stateful().with(NEAR, source(CLASS, NEAR, BARE).bytes()));
         decide(
                 "OUTSIDE_BETWEEN",
-                clinit(source(CLASS, HAND_HEIR, HAND_MIDDLE)),
+                source(CLASS, HAND_HEIR, HAND_MIDDLE),
                 stateful().with(HAND_MIDDLE, source(CLASS, HAND_MIDDLE, BARE).bytes()));
 
         // Which classes are outside.
         String excluded = "org.mpi_sws.jmcagentfixtures.hand.Excluded";
         String on = ",jmcManagedStatics=on";
-        decide("OFF", "", HAND_HEIR, clinit(heir()), stateful());
+        decide("OFF", "", HAND_HEIR, heir(), stateful());
         decide(
                 "EXCLUDED",
                 on + ",excludedPackages=" + excluded,
                 excluded,
-                clinit(source(CLASS, excluded, BARE)),
+                source(CLASS, excluded, BARE),
                 stateful());
         String tool = "org.junit.HandHeir";
-        decide("TEST_TOOL", on, tool, clinit(source(CLASS, tool, BARE)), stateful());
+        decide("TEST_TOOL", on, tool, source(CLASS, tool, BARE), stateful());
     }
 
     private static Source source(int access, String name, String superName) {
@@ -371,6 +390,11 @@ public final class OutsideHeirScenarios {
     /** The outside class below {@link #BARE}, without a member. */
     private static Source heir() {
         return source(CLASS, HAND_HEIR, BARE);
+    }
+
+    /** The class {@link #BARE}, without a member. */
+    private static Source base() {
+        return source(CLASS, BARE, OBJECT);
     }
 
     private static Source clinit(Source source) {
@@ -383,7 +407,7 @@ public final class OutsideHeirScenarios {
 
     /** A loader whose class {@link #BARE} has an initializer. */
     private static Loader stateful() {
-        return bareFile(clinit(source(CLASS, BARE, OBJECT)));
+        return bareFile(clinit(base()));
     }
 
     private static void decide(String key, Source heir, Loader loader) throws Exception {

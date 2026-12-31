@@ -83,21 +83,22 @@ public class HeirUser {
     }
 
     /**
-     * Makes a {@link NumbersHeir}, which reads a field of an interface.
+     * Uses the subclass inside the packages, and reads a field of an interface.
      *
      * @return six
      */
-    public static int createNumbers() {
-        return new NumbersHeir().six();
+    public static int readNumbers() {
+        InsideHeir.own();
+        return Numbers.SIX[0];
     }
 
     /**
-     * Makes a {@link PlainHeir} and uses an enum.
+     * Uses the subclass inside the packages, and an enum.
      *
      * @return six
      */
     public static int useShade() {
-        new PlainHeir();
+        InsideHeir.own();
         return Shade.DARK.number();
     }
 

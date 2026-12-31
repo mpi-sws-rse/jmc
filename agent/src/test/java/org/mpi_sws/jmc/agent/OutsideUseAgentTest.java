@@ -772,7 +772,8 @@ class OutsideUseAgentTest {
     /**
      * The outside subclass is loaded while another class is transformed, so the agent is not
      * shown it. The class inside was shown before. A correct program that uses the subclass has
-     * to pass or to be refused; it must not be reported as failing.
+     * to pass or to be refused; it must not be reported as failing. The comparison of the loaded
+     * classes finds the subclass, but looks only for uses of static fields in its class file.
      */
     @Test
     void anOutsideSubclassThatIsLoadedUnseenGivesNoWrongResult() throws Exception {

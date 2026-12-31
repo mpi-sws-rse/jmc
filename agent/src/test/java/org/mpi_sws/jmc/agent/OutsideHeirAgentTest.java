@@ -20,8 +20,8 @@ import java.util.stream.Stream;
 /**
  * Subclasses outside the agent's packages of classes inside them, checked under {@code
  * -javaagent}. With the option {@code jmcManagedStatics=on} the JVM's initialization of such a
- * subclass does not initialize the class inside. The agent refuses every check of the JVM if the
- * subclass has static state of its own and a class inside above it has static state as well.
+ * subclass does not initialize the class inside. The agent refuses every check of the JVM that
+ * loads such a subclass if the class inside has static state, whatever the subclass has.
  *
  * <p>Each case runs {@link OutsideHeirScenarios} in a JVM of its own, because the refusal lasts
  * for the life of the JVM. A program uses the subclass for the first time and gives a number of
@@ -41,7 +41,8 @@ class OutsideHeirAgentTest {
     /**
      * Programs that are refused: name, Java's value, the subclass and the class inside. The
      * superclass is initialized first and writes one, which the initializer of the subclass
-     * reads: 11. The class without a file has no static state, and the method gives six: 60.
+     * reads: 11. A subclass without static state gives six: 61. The class {@code Bare} has no
+     * static state either: 60.
      */
     private static final String[][] REFUSED = {
         {"library-field", "11", OUTSIDE + "Heir", BASE},
@@ -50,7 +51,12 @@ class OutsideHeirAgentTest {
         {"library-reference", "11", OUTSIDE + "Heir", BASE},
         {"instrumented-creation", "11", OUTSIDE + "Heir", BASE},
         {"below-middle", "11", OUTSIDE + "LowHeir", BASE},
-        {"below-middle-with-state", "11", OUTSIDE + "MiddleHeir", BASE},
+        {"below-middle-with-state", "11", OUTSIDE + "LowPlain", BASE},
+        {"plain-creation", "61", OUTSIDE + "PlainHeir", BASE},
+        {"plain-call", "61", OUTSIDE + "PlainHeir", BASE},
+        {"eager-creation", "11", OUTSIDE + "EagerHeir", BASE},
+        {"constants", "61", OUTSIDE + "ConstantHeir", BASE},
+        {"middle-without-file", "61", OutsideHeirScenarios.HAND_MIDDLE, BASE},
         {
             "bare-without-file",
             "60",
@@ -65,10 +71,6 @@ class OutsideHeirAgentTest {
      * two after it, {@code bare-with-file}); in one of these the subclass writes the one itself.
      */
     private static final String[][] SUPPORTED = {
-        {"plain-creation", "61"},
-        {"plain-call", "61"},
-        {"eager-creation", "11"},
-        {"constants", "61"},
         {"interface", "61"},
         {"enum", "61"},
         {"inside", "11"},
@@ -78,8 +80,21 @@ class OutsideHeirAgentTest {
         {"bare-with-file", "60"},
     };
 
-    /** The agent cannot see that a class inside is above the subclass. */
-    private static final String[] HIDDEN = {"middle-without-file", "61"};
+    /**
+     * Programs in which an outside class that extends nothing inside makes the first use of a
+     * class inside by reflection or a handle. The initializer sets the field to four and writes
+     * one: 41. The write by reflection comes after it and sets five: 51.
+     */
+    private static final String[][] BY_REFLECTION = {
+        {"reflected-method", "41"},
+        {"reflected-constructor", "41"},
+        {"method-handle", "41"},
+        {"reflected-read", "41"},
+        {"reflected-write", "51"},
+        {"getter-handle", "41"},
+        {"variable-handle", "41"},
+        {"class-by-name", "41"},
+    };
 
     static Stream<Arguments> refused() {
         return withStrategies(List.of(REFUSED));
@@ -87,6 +102,10 @@ class OutsideHeirAgentTest {
 
     static Stream<Arguments> supported() {
         return withStrategies(List.of(SUPPORTED));
+    }
+
+    static Stream<Arguments> byReflection() {
+        return withStrategies(List.of(BY_REFLECTION));
     }
 
     static Stream<Arguments> all() {
@@ -100,7 +119,7 @@ class OutsideHeirAgentTest {
     private static List<String[]> programs() {
         List<String[]> programs = new ArrayList<>(List.of(REFUSED));
         programs.addAll(List.of(SUPPORTED));
-        programs.add(HIDDEN);
+        programs.addAll(List.of(BY_REFLECTION));
         return programs;
     }
 
@@ -125,11 +144,11 @@ class OutsideHeirAgentTest {
                 + heir
                 + ", which is outside the instrumented packages, extends class "
                 + base
-                + " and has a static initializer or static fields of its own; a use of it by code"
-                + " that is not instrumented would not initialize class "
+                + ", which has a static initializer or static fields; a use of class "
+                + heir
+                + " by code that is not instrumented would not initialize class "
                 + base
-                + ", and its own static fields are initialized once, not in every execution; no"
-                + " check in this JVM gives a result; have class "
+                + "; no check in this JVM gives a result; have class "
                 + heir
                 + " instrumented too (instrumentingPackages, and not in excludedPackages)";
     }
@@ -186,15 +205,25 @@ class OutsideHeirAgentTest {
     /**
      * Refused after the execution that loads the subclass, and in the next check of the JVM.
      *
-     * <p>Every program here is correct Java. In {@code instrumented-creation} instrumented code
-     * makes the first use, which initializes the class inside as Java does, and in {@code
-     * bare-without-file} that class has nothing to initialize: these two are refused although
-     * nothing would go wrong in the first execution. The rule looks at the classes and not at the
-     * uses. In {@code below-middle-with-state} the class in the middle is the one with state.
+     * <p>Every program here is correct Java. Four of them are refused although their values would
+     * be right in every execution, because the rule looks at the classes and not at the uses:
+     *
+     * <ul>
+     *   <li>{@code plain-creation} and {@code constants}: the constructor of the class inside is
+     *       instrumented and initializes its class, and nothing is read before it;
+     *   <li>{@code bare-without-file}: the class inside has nothing to initialize, but its class
+     *       file cannot be read;
+     *   <li>{@code instrumented-creation}: instrumented code makes the first use. The subclass
+     *       reads its own static field, which has the same value in every execution.
+     * </ul>
+     *
+     * <p>In the others the class inside would not be initialized, or too late. In {@code
+     * middle-without-file} the message names the class in the middle: the agent is shown it when
+     * the JVM loads it as the superclass, and the class above it is inside.
      */
     @ParameterizedTest
     @MethodSource("refused")
-    void aSubclassWithStaticStateIsRefused(
+    void aSubclassOfAClassWithStaticStateIsRefused(
             String strategy, String program, String java, String heir, String base)
             throws Exception {
         ChildJvm.Result result = run(program, strategy, ON);
@@ -207,12 +236,11 @@ class OutsideHeirAgentTest {
     /**
      * Not refused, so every execution of both checks has to give Java's value.
      *
-     * <p>In {@code plain-call} and {@code eager-creation} the subclass has no static state, but
-     * its use initializes the class inside in Java: a static method of the subclass, or a
-     * constructor that reads before it calls the one above. In {@code stateless-base-changed} and
-     * {@code stateless-base-writing} the class inside has nothing to initialize, but the
-     * initializer of the subclass has work to do in every execution: to set its own counter, or a
-     * field of another class inside.
+     * <p>In {@code stateless-base-changed} and {@code stateless-base-writing} the class inside has
+     * nothing to initialize, but the initializer of the subclass has work to do in every
+     * execution: to set its own counter, or a field of another class inside. The JVM runs it once.
+     * This is the limit of all static state outside the packages, with or without a superclass
+     * inside; the counter has it without the option too.
      */
     @ParameterizedTest
     @MethodSource("supported")
@@ -224,15 +252,21 @@ class OutsideHeirAgentTest {
     }
 
     /**
-     * The loader gives no class file of the outside class in the middle, so the agent does not
-     * learn what is above it. Another value than Java's must not pass without a refusal.
+     * Another value than Java's must not pass without a refusal.
+     *
+     * <p>An instrumented method or constructor initializes its class however it is called, so
+     * {@code reflected-method}, {@code reflected-constructor} and {@code method-handle} give
+     * Java's value. An access to the field itself, or a request to initialize the class, runs in
+     * the JDK, where no call precedes it, and the class file of the outside class does not name
+     * the field. A read then finds zero, and the initializer runs after the write and undoes it.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
-    void aHiddenClassInTheMiddleGivesNoWrongValue(String strategy) throws Exception {
-        ChildJvm.Result result = run(HIDDEN[0], strategy, ON);
-        if (!result.get("FIRST").startsWith("not supported: ")) {
-            gives(result, "FIRST", HIDDEN[1]);
+    @MethodSource("byReflection")
+    void aUseByReflectionOrAHandleGivesNoWrongValue(String strategy, String program, String java)
+            throws Exception {
+        ChildJvm.Result result = run(program, strategy, ON);
+        if (!String.valueOf(result.get("FIRST")).startsWith("not supported: ")) {
+            gives(result, "FIRST", java);
         }
     }
 
@@ -261,7 +295,7 @@ class OutsideHeirAgentTest {
     @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
     void aLaterCheckIsRefusedAndAnEarlierOneIsNot(String strategy) throws Exception {
         ChildJvm.Result result = run("checks-before-and-after", strategy, ON);
-        gives(result, "FIRST", "61");
+        gives(result, "FIRST", "11");
         fact(result, "SECOND", refusal(OUTSIDE + "Heir", BASE));
         fact(result, "THIRD", refusal(OUTSIDE + "Heir", BASE));
         fact(result, "THIRD_STARTED", 1);
@@ -270,22 +304,22 @@ class OutsideHeirAgentTest {
     /** The decision on class files alone; no class is loaded, and none is changed. */
     @ParameterizedTest
     @CsvSource({
-        "CLINIT_ONLY, true",
+        "NO_MEMBER, true",
+        "INSTANCE_FIELD, true",
+        "CONSTANT_INT, true",
         "PLAIN_FIELD, true",
-        "FINAL_OBJECT, true",
-        "FINAL_INT, true",
-        "CONSTANT_NOT_FINAL, true",
-        "CONSTANT_THEN_PLAIN, true",
-        "CONSTANT_INT, false",
-        "CONSTANT_STRING, false",
-        "INSTANCE_FIELD, false",
-        "NO_MEMBER, false",
+        "CLINIT_ONLY, true",
         "INTERFACE, false",
         "ENUM, false",
         "BASE_NO_MEMBER, false",
-        "BASE_CONSTANT, false",
+        "BASE_INSTANCE_FIELD, false",
+        "BASE_CONSTANT_INT, false",
+        "BASE_CONSTANT_STRING, false",
+        "BASE_FINAL_INT, true",
         "BASE_FINAL_OBJECT, true",
         "BASE_PLAIN_FIELD, true",
+        "BASE_CONSTANT_NOT_FINAL, true",
+        "BASE_CONSTANT_THEN_PLAIN, true",
         "BASE_WITHOUT_FILE, true",
         "INSIDE_BETWEEN, true",
         "OUTSIDE_BETWEEN, true",
