@@ -576,10 +576,11 @@ initialiser inside the packages uses a class that JMC initialises in every execu
 
 If two threads are the first to use an enum, or a class outside the instrumented packages, `trust` can run only the
 execution in which one of them initialises it, and end as completed. This holds with and without the option, and also
-if the initialiser has no steps. It changes the result only if what the initialiser computes depends on the thread
-that runs it or on what other threads have done before; an enum with plain constants is not concerned. If the
-initialiser starts a thread, `random` and `pct` can hang too. If the class is loaded before the check, neither
-happens, but the check then says nothing about which thread initialises it.
+if the initialiser has no steps; with the option, an enum whose initialiser has steps is refused. It changes the
+result only if what the initialiser computes depends on the thread that runs it or on what other threads have done
+before; an enum with plain constants is not concerned. If the initialiser starts a thread, `random` and `pct` can hang
+too. If the class is loaded before the check, neither happens, but the check then says nothing about which thread
+initialises it.
 
 Two more uses of static initialisers end a check with "not supported":
 
@@ -689,7 +690,8 @@ This section does not cover a thread of the test that runs instrumented code whi
 **Static fields.** Every execution runs the static initializers again, but without `jmcManagedStatics` it does not
 first set the fields back to their default values (see "Wrong values without a message" below). So what a set-up
 before the check leaves in a static field is gone, and an object that it got from one is no longer the object in the
-field. The check ends with "not supported" and names the field if it reads a static field that
+field. In a class without a static initialiser it stays, and the check does not say so. The check ends with "not
+supported" and names the field if it reads a static field that
 
 - instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
 - such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
@@ -711,8 +713,10 @@ a check on, values that Java never gives:
 
 - A static field that has no value in its declaration, as `static int count;`, keeps the value of the execution
   before, and so does one that a static initialiser changes without setting it first, as in `static { count++; }`.
-  Code that reads a static field before the initialiser has set it gets the last value and not the default. Under
-  `random`, `pct` and `trust`; `jmt` ends with an error that names the field.
+  Code that reads a static field before the initialiser has set it gets the last value and not the default. A later
+  check in the same JVM starts from the last value too. Write `static int count = 0;` instead; this does not help code
+  that reads the field before its initialiser has set it. Under `random`, `pct`, `fair-pct` and `trust`; `jmt` ends
+  with an error that names the field, but not for a value that an earlier check has left.
 - The static initialiser of an enum writes a static field of another class, as in
   `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
   every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
