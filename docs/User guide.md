@@ -403,9 +403,9 @@ object to other code before it ends. Another thread that reads the object in a d
 value of that field. The check may name a constructor whose object reaches no other thread; nothing is lost then.
 
 A check under `jmt`, `jmt-blocked` or `jmt-well-behaved` ends with "not supported: accesses to shared memory,
-new threads or other events in the static initializer of ..." when the static initialiser of a class that is
-not instrumented, such as a class of a library or an enum, calls instrumented code or makes a thread: the JVM
-runs such an initialiser only once, so only one execution has its events. A failure of the program that the
+new threads or other events in the static initializer of ..." when the static initialiser of an enum, of
+an interface or of a class that is not instrumented, such as one of a library, calls instrumented code or makes a
+thread inside the check: the JVM runs such an initialiser only once, so only one execution has its events. A failure of the program that the
 same execution shows for certain is reported instead.
 
 Under `jmt` and `jmt-blocked` these cases are known and are not noticed: a check can end as completed although
@@ -560,8 +560,10 @@ every execution, in the thread that first uses the class, if no other started th
 otherwise the check ends with "not supported". Neither covers the initialiser of an enum, of an interface or of a
 class that is not instrumented. If it has steps inside the check, `jmt` ends with "not supported". So does `trust`
 with `jmcManagedStatics=on`, except for a class outside the instrumented packages; for such a class, and without the
-option, it can hang or end with "did not repeat an execution". Under `random` and `pct` without the option, only the
-execution that uses the class first has these steps.
+option, it can hang or end with "did not repeat an execution". Under `random`, `pct` and `fair-pct`, with and without
+the option, only the execution that uses the class first has these steps; without the option, later executions have
+those of an instrumented interface at their start. With the option, the check ends with "not supported" if such an
+initialiser inside the packages uses a class that JMC initialises in every execution.
 
 Two more uses of static initialisers end a check with "not supported":
 
@@ -590,31 +592,33 @@ not instrumented; the execution then goes on from the changed object.
 
 An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
 set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
-constant that can change: a field that is not final, or a final one that holds an object that can change. An object
-of these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a `Class`, an object of exactly the
-class `BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it,
-and a list, set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection
-that can be changed and an object of a class of the program that has fields are taken as state, also if the program
-only reads them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread`,
-`ThreadLocal`, `Vector` or `Stack` is refused by that type, whatever it holds. The message names the enum and the field. Keep such state in
-an object that the program makes in every execution. What the static initialiser of an enum does to constants in its own
-thread, also through the methods it calls, is not refused. It happens once in the JVM, where Java does it once in
+constant that can change: a field that is not final, or a final one that holds an object that can change. An object of
+these kinds cannot: a `String`, an `Integer` or the like, an enum constant, a `Class`, an object of exactly the class
+`BigDecimal`, `Duration` or another such class of the JDK, a lambda that uses no variable from around it, and a list,
+set or map made by `List.of`, `Set.of` or `Map.of` that holds only such objects. An array, a collection that can be
+changed and an object of a class of the program that has fields are taken as state, also if the program only reads
+them. A final field declared with a type of `java.util.concurrent` (other than `Callable` and `TimeUnit`), `Thread`,
+`ThreadLocal`, `Vector` or `Stack` is refused by that type, whatever it holds. The message names the enum and the
+field. Keep such state in an object that the program makes in every execution. What the static initialiser of an enum
+does to constants in its own thread, also through the methods it calls, is not refused. This is about the state of
+constants only: if the initialiser calls instrumented code that has steps, `jmt`, and `trust` with
+`jmcManagedStatics=on`, end the check with "not supported". It happens once in the JVM, where Java does it once in
 every run of the program: a value that the initialiser computes from something an execution can change, such as a
 static field of another class, stays as the first execution computed it, and nothing tells you; only with
 `jmcManagedStatics`, and only if the value comes from a static field of an instrumented class that JMC initialises,
-the check ends as not supported. What another thread does in that time is refused. An object of a class of the
-program without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your
-own that keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the
-initialiser of a field of a constant can have a field for its constant and is then state. An access through
-`java.lang.reflect.Field` counts as a direct one, and there an enum outside the instrumented packages counts too; but not
-with `instrumentationLevel=sync_points_only`, and not from a method of an enum or of a class with a finalizer. Not noticed: an access through a field updater, one in a class that is not
-instrumented or is marked `@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
+the check ends as not supported. What another thread does in that time is refused. An object of a class of the program
+without fields, such as the companion object of a Kotlin enum, and a logger are no state; a logger of your own that
+keeps what it is given is taken as none all the same. An object of an anonymous class that is made in the initialiser
+of a field of a constant can have a field for its constant and is then state. An access through
+`java.lang.reflect.Field` counts as a direct one, and there an enum outside the instrumented packages counts too; but
+not with `instrumentationLevel=sync_points_only`, and not from a method of an enum or of a class with a finalizer. Not
+noticed: an access through a field updater, one in a class that is not instrumented or is marked
+`@JmcIgnoreInstrumentation`, a field of an enum outside the instrumented packages, and state that a constant keeps
 elsewhere, for example in a static field of another class that JMC does not set again; there the next execution reads
 what the last one wrote. A static field of an enum is judged like a field of a constant, with or without
-`jmcManagedStatics`, since the static
-initialiser of an enum runs once: one that is not final, or a final one that holds an object that can change, such as a
-map from names to constants or an array of the constants, ends the check as not supported when it is used. Keep such
-a table in a class beside the enum.
+`jmcManagedStatics`, since the static initialiser of an enum runs once: one that is not final, or a final one that
+holds an object that can change, such as a map from names to constants or an array of the constants, ends the check as
+not supported when it is used. Keep such a table in a class beside the enum.
 
 Not everything is noticed: a difference in values alone, as long as the program reads, writes and locks the same, and a
 difference after the part that is run again.
