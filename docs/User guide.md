@@ -761,6 +761,12 @@ inside an initialiser that the JVM runs once, so the JVM takes that enum or clas
 JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with
 "not supported".
 
+One case gives a wrong value with `jmcManagedStatics=on` only: code that JMC does not instrument is the first to use an
+instrumented class, for example through a static method of a subclass that is not instrumented, or in an argument that the
+constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of the program that
+JMC sees, and code that reads the fields before that gets the value from before the initialiser. Instrument such
+subclasses too.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
