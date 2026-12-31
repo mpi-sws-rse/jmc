@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.gradle
 
+import org.gradle.api.GradleException
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.testing.Test
@@ -133,7 +134,8 @@ class JmcPlugin : Plugin<Project> {
      * Always emits `jmcRuntimeJarPath=<libraryJar>` so the agent can load the JMC runtime before
      * instrumentation; conditionally adds the `debug` flag with `debugSavePath`,
      * `instrumentingPackages` (semicolon-joined), `excludedPackages` (semicolon-joined),
-     * `instrumentationLevel`, and `scalaLibrary` if the build script sets it. These
+     * `instrumentationLevel`, `scalaLibrary` if the build script sets it, `arrayElements=false`, and
+     * `jmcManagedStatics` (`on` or `off`) if the build script sets `managedStatics`. These
      * keys are exactly those parsed by the agent's `AgentArgs` (see the Instrumentation docs), so
      * this method is the build-side counterpart of the agent's argument contract.
      *
@@ -141,7 +143,7 @@ class JmcPlugin : Plugin<Project> {
      * @param libraryJarFile the resolved JMC library JAR (the runtime the agent must load).
      * @return the ordered list of agent-argument tokens.
      */
-    private fun buildAgentArgs(extension: JmcExtension, libraryJarFile: java.io.File): List<String> {
+    internal fun buildAgentArgs(extension: JmcExtension, libraryJarFile: java.io.File): List<String> {
         val args = mutableListOf<String>()
         args.add("jmcRuntimeJarPath=$libraryJarFile")
         if (extension.debug) {
@@ -162,6 +164,9 @@ class JmcPlugin : Plugin<Project> {
         }
         if (!extension.arrayElements) {
             args.add("arrayElements=false")
+        }
+        if (extension.managedStaticsGiven) {
+            args.add("jmcManagedStatics=${if (extension.managedStatics) "on" else "off"}")
         }
         return args
     }
@@ -250,4 +255,37 @@ open class JmcExtension {
      * Without them such a check says that it is incomplete if the program uses an array.
      */
     var arrayElements: Boolean = true
+
+    /**
+     * Whether each execution initialises an instrumented class at its first use, instead of running
+     * its static initialiser again at the start of an execution. Only the strategies `random`, `pct`,
+     * `fair-pct` and `trust` support it: under another one, a check ends with "not supported" at the
+     * first use of a class that has to be initialised in this way. If this property is not set, the
+     * agent uses its default, which is off.
+     */
+    var managedStatics: Boolean = false
+        set(value) {
+            field = value
+            managedStaticsGiven = true
+        }
+
+    /**
+     * Stops the build if a Groovy build script gives a text, such as `managedStatics = "off"`. Without
+     * this method, Groovy would take every text that is not empty as `true`. `null` is refused too, for
+     * example from `findProperty` if the project property is not set.
+     *
+     * @param value the text or `null`
+     * @throws GradleException always
+     */
+    fun setManagedStatics(value: CharSequence?) {
+        throw GradleException(
+            "The property managedStatics in the jmc block must be true or false, without quotes; found: " +
+                (if (value == null) "null" else "\"$value\"") +
+                ". A project property is a text: convert it with toBoolean()."
+        )
+    }
+
+    /** Whether the build script sets [managedStatics]; if not, the agent gets no such option. */
+    internal var managedStaticsGiven: Boolean = false
+        private set
 }
