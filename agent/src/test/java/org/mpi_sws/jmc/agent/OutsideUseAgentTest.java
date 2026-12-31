@@ -437,11 +437,21 @@ class OutsideUseAgentTest {
 
     /**
      * The same again, but the loader that defines the outside class gives its class file. The
-     * loader of the transformed class still has none, so the agent loads the class.
+     * loader of the transformed class still has none, so the agent loads the class. It scans the
+     * class file and finds the superclass {@code Names}, which has static state.
      */
     @Test
-    void aClassOutsideThatATransformationLoadsWithAClassFileIsSupported() throws Exception {
+    void aSubclassOutsideThatATransformationLoadsWithAClassFileIsRefused() throws Exception {
         Run run = run("file-given", ON);
+        run.loaded(LOW, true);
+        run.fact("FIRST", OutsideHeirAgentTest.refusal(LOW, INSIDE + "Names"));
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** Here the outside class extends no class inside, and its class file has no use. */
+    @Test
+    void aClassOutsideThatATransformationLoadsWithAClassFileIsSupported() throws Exception {
+        Run run = run("file-given-no-subclass", ON);
         run.loaded(LOW, true);
         run.passed("FIRST");
     }
@@ -757,7 +767,8 @@ class OutsideUseAgentTest {
 
     /**
      * With an outside subclass the JVM also loads the class inside that it extends, so that class
-     * has no instrumentation, and the message names it. The checked program uses neither.
+     * has no instrumentation, and the message names it: a class without instrumentation comes
+     * before a subclass outside, which is found as well. The checked program uses neither.
      */
     @Test
     void anOutsideSubclassThatIsLoadedBeforeTheAgentIsRefused() throws Exception {
@@ -771,19 +782,22 @@ class OutsideUseAgentTest {
 
     /**
      * The outside subclass is loaded while another class is transformed, so the agent is not
-     * shown it. The class inside was shown before. A correct program that uses the subclass has
-     * to pass or to be refused; it must not be reported as failing. The comparison of the loaded
-     * classes finds the subclass, but looks only for uses of static fields in its class file.
+     * shown it. The class inside was shown before. The comparison of the loaded classes at the
+     * end of the execution finds the subclass and reads its class file. The first program does
+     * not use it. The second one is correct and does; its assertion would fail.
      */
     @Test
-    void anOutsideSubclassThatIsLoadedUnseenGivesNoWrongResult() throws Exception {
-        Run run = run("loader-loads-heir", ON);
-        run.loadedDuringTheTransformation(HEIR);
-        String second = run.result.get("SECOND");
-        assertTrue(
-                "pass".equals(second) || String.valueOf(second).startsWith("not supported: "),
-                run.result.describe());
+    void anOutsideSubclassThatIsLoadedUnseenIsRefused() throws Exception {
+        Run on = run("loader-loads-heir", ON);
+        on.loadedDuringTheTransformation(HEIR);
+        String refusal = OutsideHeirAgentTest.refusal(HEIR, HEIRS_BASE);
+        on.fact("FIRST", refusal);
+        on.fact("FIRST_STARTED", 1);
+        on.fact("SECOND", refusal);
+        on.fact("SECOND_STARTED", 1);
 
-        run("loader-loads-heir", OFF).passed("SECOND");
+        Run off = run("loader-loads-heir", OFF);
+        off.passed("FIRST");
+        off.passed("SECOND");
     }
 }

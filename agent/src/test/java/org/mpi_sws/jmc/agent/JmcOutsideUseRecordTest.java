@@ -24,6 +24,12 @@ class JmcOutsideUseRecordTest {
     /** The refusal for the use in most cases. */
     private static final String USE = use("outside.Reader", "inside.Owner.value");
 
+    /** The refusal if {@code Sub} inherits the field from the interface {@code inside.Face}. */
+    private static final String USE_OF_FACE =
+            "not supported: class outside.Reader, which is outside the instrumented packages, uses"
+                    + " the static field inside.Face.value of an interface, which is not a constant"
+                    + " and is not set again in every execution; declare the field in a class";
+
     /**
      * The refusal for a class outside that uses a static field.
      *
@@ -123,9 +129,35 @@ class JmcOutsideUseRecordTest {
         run("late-chain", "READER", null, "SUB", null, "MID", USE);
     }
 
+    /**
+     * The last class declares the field itself, so the reader is not reported. The class is, as a
+     * subclass outside of a class with static state.
+     */
     @Test
-    void aMissingClassThatLeadsToNoManagedFieldRecordsNothing() throws Exception {
-        run("late-no-use", "READER", null, "PLAIN", null, "HIDING", null, "CONSTANT", null);
+    void aMissingClassThatLeadsToNoManagedFieldReportsNoReader() throws Exception {
+        run(
+                "late-no-use",
+                "READER", null,
+                "PLAIN", null,
+                "CONSTANT", null,
+                "HIDING", OutsideHeirAgentTest.refusal("outside.Hiding", "inside.Owner"));
+    }
+
+    /** Without a reader, and before one is shown, the subclass itself is recorded. */
+    @Test
+    void aSubclassOfAClassWithStaticStateIsRecorded() throws Exception {
+        String refusal = OutsideHeirAgentTest.refusal("outside.Sub", "inside.Owner");
+        run("subclass", "SUB", refusal);
+    }
+
+    /**
+     * The loader throws an error when it is asked for the class file of the superclass. The file
+     * counts as missing, so the superclass inside is taken to have static state.
+     */
+    @Test
+    void anErrorOfTheLoaderAtTheSuperclassCountsAsAMissingClassFile() throws Exception {
+        String refusal = OutsideHeirAgentTest.refusal("outside.Sub", "inside.Owner");
+        run("loader-error-superclass", "SUB", refusal);
     }
 
     /** The loader that defines a class need not be the one that was asked for it. */
@@ -140,16 +172,19 @@ class JmcOutsideUseRecordTest {
         run("late-two-loaders", "READER", null, "UNRELATED", null, "SUB", USE);
     }
 
-    /** The JVM loads a class once, so the agent is not shown {@code Sub} again. */
+    /**
+     * The JVM loads a class once, so the agent is not shown {@code Sub} again. Here and in the next
+     * case the field is one of an interface: a subclass of {@code Owner} is recorded itself.
+     */
     @Test
     void aUseThroughAClassThatWasShownBeforeIsRecorded() throws Exception {
-        run("shown-before", "SUB", null, "READER", USE);
+        run("shown-before", "SUB", null, "READER", USE_OF_FACE);
     }
 
     /** {@code Mid} is loaded for another class before {@code Sub} is. */
     @Test
     void aUseThroughASuperclassThatWasShownBeforeIsRecorded() throws Exception {
-        run("superclass-shown-before", "READER", null, "SUB", USE);
+        run("superclass-shown-before", "READER", null, "SUB", USE_OF_FACE);
     }
 
     /**

@@ -107,7 +107,10 @@ public final class OutsideUseScenarios {
                     transformation(true);
                     break;
                 case "file-given":
-                    fileGiven(() -> {});
+                    fileGiven(OutsideUseAgentTest.NAMES, () -> {});
+                    break;
+                case "file-given-no-subclass":
+                    fileGiven("java.lang.Object", () -> {});
                     break;
                 case "loader-loads":
                     loaderLoads(OutsideUseAgentTest.NAMES, false);
@@ -138,10 +141,10 @@ public final class OutsideUseScenarios {
                     duringATransformation(definesInApplication(), false);
                     break;
                 case "loader-finds-with-helper":
-                    fileGiven(loads(OutsideUseAgentTest.HELPER, parent()));
+                    fileGiven("java.lang.Object", loads(OutsideUseAgentTest.HELPER, parent()));
                     break;
                 case "loader-finds-with-own-helper":
-                    fileGiven(loadsOwn());
+                    fileGiven("java.lang.Object", loadsOwn());
                     break;
                 case "url-loader":
                     fromDirectory(urls -> new URLClassLoader(urls, parent()));
@@ -410,14 +413,15 @@ public final class OutsideUseScenarios {
      * The transformation of {@link #transformation}, after {@code Names} is used. The loader of
      * the transformed class has no class file of {@code Low}; the parent, which defines it, does.
      *
+     * @param superName the superclass of {@code Low}
      * @param first what the parent does when it is asked for the class {@code Low}
      */
-    private static void fileGiven(Runnable first) throws Exception {
+    private static void fileGiven(String superName, Runnable first) throws Exception {
         HandStatics.Builder low =
                 new HandStatics.Builder(
                         OutsideUseAgentTest.LOW.replace('.', '/'),
                         Opcodes.V17,
-                        OutsideUseAgentTest.NAMES.replace('.', '/'));
+                        superName.replace('.', '/'));
         ClassLoader above =
                 new GivingLoader(parent(), low) {
                     @Override

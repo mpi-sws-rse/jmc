@@ -139,7 +139,7 @@ class OutsideHeirAgentTest {
     }
 
     /** The whole message of the refusal. */
-    private static String refusal(String heir, String base) {
+    static String refusal(String heir, String base) {
         return "not supported: class "
                 + heir
                 + ", which is outside the instrumented packages, extends class "
@@ -259,6 +259,8 @@ class OutsideHeirAgentTest {
      * Java's value. An access to the field itself, or a request to initialize the class, runs in
      * the JDK, where no call precedes it, and the class file of the outside class does not name
      * the field. A read then finds zero, and the initializer runs after the write and undoes it.
+     * This is a named limit of first use: the agent does not see such a use, and nothing refuses
+     * it. The rows of these five programs fail as long as the limit stands.
      */
     @ParameterizedTest
     @MethodSource("byReflection")
