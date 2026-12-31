@@ -11,9 +11,9 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Clean-up code of a stopped task is the first to reach a switch on an enum. The compiler makes a class with a table for
- * it, whose initializer is not run again: a later use must not wait for it, and must not be refused. The class is the
- * same for both rows, so each has to pass alone and after the other.
+ * Clean-up code of a stopped task is the first to reach a switch on an enum. The compiler makes a class with a table
+ * for it, whose initializer is not run again: a later use must not wait for it, and must not be refused. The class is
+ * the same for both rows, so each has to pass alone and after the other.
  */
 @Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class LateSwitchTableTest {

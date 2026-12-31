@@ -350,8 +350,8 @@ public final class StaticInitOrder {
     }
 
     /**
-     * As {@link #end}, for the table of a switch on an enum. Its class does not register, and its initializer is not run
-     * again: what it computes depends only on the enum. So no use has to wait for it or for its first use.
+     * As {@link #end}, for the table of a switch on an enum. Its class does not register, and its initializer is not
+     * run again: what it computes depends only on the enum. So no use has to wait for it or for its first use.
      *
      * @param type the class
      */
@@ -365,7 +365,7 @@ public final class StaticInitOrder {
         }
     }
 
-    /** Called under the monitor of {@link #WAITING}, when a class has left one of the sets; wakes the uses that wait. */
+    /** Called under the monitor of {@link #WAITING} when a class has left one of the sets; wakes the uses that wait. */
     private static void noteWhetherAnyWaits() {
         anyWaiting = !WAITING.isEmpty()
                 || !FIRST_USES.isEmpty()
