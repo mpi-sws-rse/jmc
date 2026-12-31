@@ -6,8 +6,6 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
-import java.util.function.Supplier;
-
 /**
  * The name of a thread in one execution: of a {@link JmcThread}, of main, or of a thread of a pool
  * (see {@link JmcPoolNames}).
@@ -110,12 +108,13 @@ final class JmcThreadName {
         return main;
     }
 
-    /** The object by which the program knows main or a thread of a pool, made at the first call. */
-    synchronized JmcThread object(Supplier<JmcThread> maker) {
-        if (object == null) {
-            object = maker.get();
-        }
+    /** The object by which the program knows main or a thread of a pool, or null. Only that thread asks. */
+    synchronized JmcThread object() {
         return object;
+    }
+
+    synchronized void setObject(JmcThread object) {
+        this.object = object;
     }
 
     /** The name, for JMC itself. */

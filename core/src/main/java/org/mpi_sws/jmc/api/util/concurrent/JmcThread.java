@@ -245,13 +245,16 @@ public class JmcThread extends Thread implements GenerationCarrier {
         }
     }
 
+    /** What {@link #currentThread()} gives in a process, which has a thread of its own. */
+    private static final ThreadLocal<JmcThread> OF_PROCESS = new ThreadLocal<>();
+
     /**
      * Returns the current thread as a {@link JmcThread}.
      *
      * <p>If the current thread is already a {@code JmcThread} it is returned directly; otherwise it is
      * wrapped in a non-initialized {@code JmcThread} (no runtime task is allocated — JMC methods must
-     * not be called on such a wrapper). Main and each thread of a pool have one wrapper in an execution, as a program
-     * can compare the objects; for any other thread each call makes a new one.
+     * not be called on such a wrapper). Main, each thread of a pool and each process of the message-passing API have
+     * one wrapper in an execution, as a program can compare the objects. Outside a check each call makes a new one.
      *
      * @return the current thread as a {@code JmcThread}
      */
@@ -264,7 +267,20 @@ public class JmcThread extends Thread implements GenerationCarrier {
         if (name == null && isMainTask()) {
             name = JmcThreadName.ofMain();
         }
-        return name == null ? new JmcThread(t, false) : name.object(() -> new JmcThread(t, false));
+        if (name == null && !JmcRefusal.inACheck()) {
+            return new JmcThread(t, false);
+        }
+        // Not under the monitor of the name: the constructor of Thread can call code of the program.
+        JmcThread known = name == null ? OF_PROCESS.get() : name.object();
+        if (known == null) {
+            known = new JmcThread(t, false);
+            if (name == null) {
+                OF_PROCESS.set(known);
+            } else {
+                name.setObject(known);
+            }
+        }
+        return known;
     }
 
     /**

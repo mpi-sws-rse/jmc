@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
+import org.mpi_sws.jmc.api.mp.MpProcess;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
@@ -24,7 +25,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * {@code Thread.currentThread()} gives the same object at each call of one thread in one execution, also in main and in
- * a thread of a pool, which are no threads that the program has made.
+ * a thread of a pool or a process, which are no threads that the program has made.
  */
 @Timeout(value = 120, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class CurrentThreadTest {
@@ -71,7 +72,7 @@ class CurrentThreadTest {
 
     /** Main and another thread; without the same object main waits for itself for ever. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
+    @ValueSource(strings = {"random", "pct", "trust", "jmt"})
     void anOwnerTakesItsLockAgain(String strategy) throws Exception {
         passes(strategy, () -> {
             OwnLock lock = new OwnLock();
@@ -101,7 +102,7 @@ class CurrentThreadTest {
 
     /** As the key of a map, main finds what it has stored. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "trust"})
+    @ValueSource(strings = {"random", "pct", "trust", "jmt"})
     void mainIsAKey(String strategy) throws Exception {
         passes(strategy, () -> {
             Map<Thread, Integer> own = new HashMap<>();
@@ -130,6 +131,25 @@ class CurrentThreadTest {
                 throw new IllegalStateException(e);
             }
             pool.shutdown();
+            require(main == Thread.currentThread(), "main has changed");
+        });
+    }
+
+    /** A process runs on a thread of its own, which is no thread that the program has made. */
+    @ParameterizedTest
+    @ValueSource(strings = {"mp-state", "must", "mp-random"})
+    void aProcessStaysTheSame(String strategy) throws Exception {
+        passes(strategy, () -> {
+            Thread main = Thread.currentThread();
+            Runnable body = () -> {
+                Thread own = Thread.currentThread();
+                require(own == Thread.currentThread(), "two objects in one process");
+                require(own != main, "the process is not main");
+            };
+            MpProcess.runMain(() -> {
+                MpProcess.spawn(body);
+                MpProcess.spawn(body);
+            });
             require(main == Thread.currentThread(), "main has changed");
         });
     }
