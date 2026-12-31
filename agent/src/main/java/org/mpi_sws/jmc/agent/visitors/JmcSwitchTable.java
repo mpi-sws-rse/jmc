@@ -152,7 +152,7 @@ final class JmcSwitchTable {
             public void visitInsn(int opcode) {
                 if (opcode == Opcodes.RETURN) {
                     call("endStaticInitEventWithoutYield");
-                    order("end");
+                    order("endForGood");
                 }
                 super.visitInsn(opcode);
             }

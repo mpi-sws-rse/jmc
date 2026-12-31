@@ -350,6 +350,32 @@ public final class StaticInitOrder {
     }
 
     /**
+     * As {@link #end}, for the table of a switch on an enum. Its class does not register, and its initializer is not run
+     * again: what it computes depends only on the enum. So no use has to wait for it or for its first use.
+     *
+     * @param type the class
+     */
+    public static void endForGood(Class<?> type) {
+        end(type);
+        if (BEGUN_LATE.contains(type)) {
+            synchronized (WAITING) {
+                BEGUN_LATE.remove(type);
+                noteWhetherAnyWaits();
+            }
+        }
+    }
+
+    /** Called under the monitor of {@link #WAITING}, when a class has left one of the sets; wakes the uses that wait. */
+    private static void noteWhetherAnyWaits() {
+        anyWaiting = !WAITING.isEmpty()
+                || !FIRST_USES.isEmpty()
+                || !BEGUN_LATE.isEmpty()
+                || !LOST.isEmpty()
+                || !UNSURE.isEmpty();
+        WAITING.notifyAll();
+    }
+
+    /**
      * In Java the code that used this class does not run, so no execution can find what the initializer has written
      * into another class. Nothing sets that field back.
      */
@@ -681,12 +707,7 @@ public final class StaticInitOrder {
                 FIRST_USES.remove(type);
                 // It is there if the execution has ended just before the initializer has begun.
                 BEGUN_LATE.remove(type);
-                WAITING.notifyAll();
-                anyWaiting = !WAITING.isEmpty()
-                        || !FIRST_USES.isEmpty()
-                        || !BEGUN_LATE.isEmpty()
-                        || !LOST.isEmpty()
-                        || !UNSURE.isEmpty();
+                noteWhetherAnyWaits();
             }
         }
     }
