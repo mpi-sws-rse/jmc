@@ -727,6 +727,12 @@ a check on, values that Java never gives:
   `trust` can be refused or hang if the class is first used in the middle of an execution; see "Programs that do not
   repeat an execution".
 
+  Do not write `= 0` to a field that the test reads after the check, such as `static boolean violated;` that an
+  execution sets when something is wrong. With an initial value, or with `jmcManagedStatics=on`, the field is set back
+  before every execution, so after the check it holds what the last execution left, and the test can pass although an
+  earlier execution set it. JMC gives no message. Let the program fail inside the check instead, with an assertion or
+  an exception.
+
   The field keeps its value under every strategy, with these differences. `trust` can also end with "did not repeat an
   execution".
   `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an error that
