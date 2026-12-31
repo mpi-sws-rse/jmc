@@ -591,7 +591,8 @@ does not record: an access through `null` whose exception the program catches.
 
 A `JmcRandom` gets its numbers from the strategy under `random`, `pct`, `fair-pct`, `mp-random` and the estimators built
 on `random`. They try some values, not all. A seed given to `JmcRandom` is ignored. The seed of a check that you have
-stored with an earlier version of JMC can lead to a different execution with this one. The strategies `trust`, `must`, `jmt`
+stored with an earlier version of JMC can lead to a different execution with this one; for which kinds of programs, see
+"Replay" in the README. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
 `REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
 `JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
