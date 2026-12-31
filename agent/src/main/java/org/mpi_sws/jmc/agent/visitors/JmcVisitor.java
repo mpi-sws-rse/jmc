@@ -236,6 +236,16 @@ public class JmcVisitor {
         syncCr.accept(syncScanVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
 
+        // The table that the compiler adds for a switch on an enum gets no events for its
+        // accesses. Its initializer tells when it begins and ends: with managed static
+        // initialization as that of an enum does, else as that of every class does.
+        if (JmcSwitchTable.is(classFileBuffer)) {
+            ONLY_CALLS.set(true);
+            return managedStatics
+                    ? staticUseCalls(classFileBuffer)
+                    : JmcSwitchTable.bracketed(classFileBuffer);
+        }
+
         // Phase 2: early opt-outs. Enums and classes with finalizers do not go through the main
         // chain; with managed static initialization they get the calls of staticUseCalls.
         ClassReader enumCr = new ClassReader(classFileBuffer);
@@ -318,7 +328,8 @@ public class JmcVisitor {
     /**
      * Tells whether the last transformation by the calling thread was of a class that gets no
      * instrumentation besides the calls that initialize the classes it uses and those for state
-     * of enum constants: an enum or a class with a finalizer. Clears the answer.
+     * of enum constants: an enum, a class with a finalizer, or the table that the compiler adds
+     * for a {@code switch} on an enum. Clears the answer.
      *
      * @return whether the class got at most those calls
      */

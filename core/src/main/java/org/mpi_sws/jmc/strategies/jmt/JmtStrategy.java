@@ -19,6 +19,9 @@ import org.mpi_sws.jmc.strategies.tracker.TrackExecutors;
 import org.mpi_sws.jmc.strategies.tracker.TrackStaticInit;
 import org.mpi_sws.jmc.strategies.tracker.TrackTasks;
 
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -107,6 +110,22 @@ import java.util.function.UnaryOperator;
  * Every other static initialiser is rejected: it runs once, in whichever task uses the
  * class first, and is repeated by the main task before the program in a later run, so the
  * runs would not agree on it.
+ * An object that is not created again in every run, such as an object that the test creates
+ * before the check, keeps what a run writes to its fields and elements. (For a field of an
+ * enum constant that can change the check ends after its first run, with the refusal of
+ * that field, so no later run comes this far.)
+ * The first access of a later run to a field or an element of an object that an earlier run
+ * has written is rejected, as memory may not hold the initial value. This is decided for the
+ * object and not for the single field or element, and also if that first access is a write:
+ * a program that assigns such an object anew at the start of every run is rejected too, and
+ * has to create the object in the run instead. Only writes that report an event are known,
+ * and only those of the runs of one check. A write that reports no event is not noticed,
+ * and a later run then starts from changed memory without an error: a write in code that
+ * is not instrumented, which is the code of a class with a finalizer, of an enum, of a
+ * class marked as ignored, and of the classes of the Java library, such as a
+ * collection that is created outside the test method and changed by every run. The same
+ * holds for an element that is set in, or a call that only reads, a {@code Vector} or a
+ * {@code Stack}: under this strategy only the lock of such a call is an event.
  * Every event the strategy has no case for is rejected with {@link
  * JmcUnsupportedEventException}: {@code tryLock} with a timeout, futures, executors, message
  * passing and parking among them, and also the join of a thread that is not started. The
@@ -130,12 +149,12 @@ import java.util.function.UnaryOperator;
  * time ends the check is not reported (a warning counts such runs); the failure is passed on
  * as the cause of the error as it is, also if its causes form a cycle.
  *
- * <p>An element of an array is a
- * non-volatile location, for accesses in instrumented code; an array that was written in an
- * earlier run keeps those values. Every started thread has to be joined before the test method
- * returns. A pinned read of a field of reference type can only take the object written in
- * the current run: its task waits until the write has been executed. If the write cannot be
- * executed while the task waits, the run is abandoned and counted ({@link #unsupportedPins}).
+ * <p>An element of an array is a non-volatile location, for accesses in instrumented code; an
+ * array that was written in an earlier run is rejected as every such object, see above. Every
+ * started thread has to be joined before the test method returns. A pinned read of a field of
+ * reference type can only take the object written in the current run: its task waits until the
+ * write has been executed. If the write cannot be executed while the task waits, the run is
+ * abandoned and counted ({@link #unsupportedPins}).
  * A check in which a read had to wait may miss executions also if no run is abandoned, and
  * its report says that it is incomplete ({@link #WAITING_READS}), unless it ends with an error.
  * When the exploration is complete, or the number of iterations or the time ends the check
@@ -185,6 +204,9 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * take their values from the strategy.
      */
     public static final String READ_VALUES_PROPERTY = "jmc.agent.readValues";
+
+    /** The system property the agent sets to the name of its instrumentation level. */
+    public static final String LEVEL_PROPERTY = "jmc.agent.instrumentationLevel";
 
     /**
      * The system property with the number of events the other tasks may raise after an assertion
@@ -282,6 +304,87 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      */
     private final Set<String> staticsWrittenBefore = new HashSet<>();
 
+    /** The objects of which the current run has written an instance field or an element. */
+    private final Map<Object, Boolean> objectsWritten = new IdentityHashMap<>();
+
+    /**
+     * The objects of which an earlier run has written an instance field or an element and
+     * that still exist, by their identity hash codes. An object that a run creates is not
+     * among them in that run. One that is among them was not created again by this run, so
+     * its fields may hold what the earlier run has left there and not their initial values.
+     */
+    private final Map<Integer, List<WrittenObject>> objectsWrittenBefore = new HashMap<>();
+
+    /** The references of {@link #objectsWrittenBefore} whose objects no longer exist. */
+    private final ReferenceQueue<Object> objectsGone = new ReferenceQueue<>();
+
+    /** A weak reference to an object that a run has written, with its identity hash code. */
+    private static final class WrittenObject extends WeakReference<Object> {
+        final int hash;
+
+        WrittenObject(Object object, ReferenceQueue<Object> queue) {
+            super(object, queue);
+            this.hash = System.identityHashCode(object);
+        }
+    }
+
+    private boolean writtenBefore(Object object) {
+        List<WrittenObject> sameHash = objectsWrittenBefore.get(System.identityHashCode(object));
+        if (sameHash != null) {
+            for (WrittenObject reference : sameHash) {
+                if (reference.get() == object) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Called between two runs: what the last run has written is written before the next. */
+    private void keepObjectsWritten() {
+        for (Reference<?> gone = objectsGone.poll(); gone != null; gone = objectsGone.poll()) {
+            List<WrittenObject> sameHash = objectsWrittenBefore.get(((WrittenObject) gone).hash);
+            if (sameHash != null) {
+                sameHash.remove(gone);
+                if (sameHash.isEmpty()) {
+                    objectsWrittenBefore.remove(((WrittenObject) gone).hash);
+                }
+            }
+        }
+        for (Object object : objectsWritten.keySet()) {
+            if (!writtenBefore(object)) {
+                objectsWrittenBefore
+                        .computeIfAbsent(System.identityHashCode(object), k -> new ArrayList<>())
+                        .add(new WrittenObject(object, objectsGone));
+            }
+        }
+        objectsWritten.clear();
+    }
+
+    /**
+     * Rejects the first access of a run to a field or an element of an object that an earlier
+     * run has written: memory may not hold its initial value. Reported when the iteration is
+     * over, as an exception thrown here would end only the task that accesses.
+     */
+    private void rejectIfWrittenBefore(FieldLocation location) {
+        Object object = location.isStatic() ? null : location.instance();
+        if (object == null || !writtenBefore(object)) {
+            return;
+        }
+        if (failure == null) {
+            failure =
+                    "the strategy jmt cannot tell the initial value of the field "
+                            + location
+                            + ": its object is not created again in every execution, and an"
+                            + " earlier run of the check has written it. The object is"
+                            + " reached from outside the execution. This is not supported:"
+                            + " create the object in the test method, so that every"
+                            + " execution has its own.";
+            staleMemory = true;
+        }
+        abandoned = true;
+    }
+
     /** For a task inside a static initialiser: how many static initialisers it is inside. */
     private final Map<Long, Integer> initialising = new HashMap<>();
 
@@ -369,13 +472,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private String refused;
 
     /**
+     * A class whose static initializer had an event or made a task in this run, although the JVM runs that initializer
+     * only once, if there is one. Only the first execution that uses the class has such events, so no other run can
+     * repeat it: the explorer would follow no other execution and report a complete exploration.
+     */
+    private String initializedOnce;
+
+    /**
      * Whether the strategy has ended the current run. A task that is stopped can still pass
      * through code of the program on its way out: the exit of a synchronized block, a {@code
      * finally} block. That code is not code of the execution, so its events and its assertion
      * failures, of whichever task, are not events and failures of the execution. They are
-     * ignored, and a task that asks to go on is stopped again. One effect is kept: a write of a
-     * static field has happened in memory, and later runs must know that the field has been
-     * written.
+     * ignored, and a task that asks to go on is stopped again. One effect is kept: a write
+     * reaches memory, and later runs must know that the static field, or the object of the
+     * field or element, has been written.
      */
     private boolean over;
 
@@ -387,6 +497,13 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
      * checker ends after this one.
      */
     private String failure;
+
+    /**
+     * Whether {@link #failure} says that memory may not hold an initial value, as an earlier
+     * run has written it. Every run before that one started from the initial memory, so a
+     * failure of the program that such a run has shown for certain is not put in doubt.
+     */
+    private boolean staleMemory;
 
     /**
      * The failure of the main task that was held back in the run the bound of {@link
@@ -486,9 +603,17 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     public synchronized void initIteration(int iteration, JmcModelCheckerReport report)
             throws HaltCheckerException {
         super.initIteration(iteration, report);
+        initializedOnce = null;
         if (!Boolean.getBoolean(READ_VALUES_PROPERTY)) {
             throw HaltCheckerException.error(
                     "the strategy jmt needs the agent option readValues=true");
+        }
+        if ("sync_points_only".equalsIgnoreCase(System.getProperty(LEVEL_PROPERTY))) {
+            // The fields of the program give no events at this level, only its locks do:
+            // nothing the strategy explores would be an execution of the program.
+            throw HaltCheckerException.error(
+                    "the strategy jmt needs the events of fields: not supported with the agent"
+                            + " option instrumentationLevel=sync_points_only");
         }
         if (failure != null) {
             throw ownFailure();
@@ -519,6 +644,7 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         lastAction.clear();
         startedByAnother.clear();
         staticsWrittenBefore.addAll(staticsWritten);
+        keepObjectsWritten();
         staticsWritten.clear();
         chosenPins = 0;
         failedMain = null;
@@ -610,11 +736,26 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         }
     }
 
+    /** The numbers of the tasks made after it are others in a run without it. */
+    @Override
+    public synchronized void newTask(Long taskId) {
+        if (running && !over) {
+            noteAnInitializerThatRunsOnce();
+        }
+    }
+
+    private void noteAnInitializerThatRunsOnce() {
+        if (initializedOnce == null && !abandoned) {
+            initializedOnce = JmcRuntime.initializerThatRunsOnce();
+        }
+    }
+
     /** The error that ends the checking with a failure of the strategy itself. */
     private HaltCheckerException ownFailure() {
-        if (certainFailure != null && (undecided != null || refused != null)) {
-            // A failure of the program from an earlier run, which a run that did not end or
-            // that met an event the strategy refuses does not put in doubt.
+        if (certainFailure != null && (undecided != null || refused != null || staleMemory)) {
+            // A failure of the program from an earlier run, which a run that did not end,
+            // that met an event the strategy refuses, or that found memory changed by an
+            // earlier run does not put in doubt.
             Message end = endWith(certainFailure);
             return HaltCheckerException.error(end.error, end.cause);
         }
@@ -780,6 +921,22 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 }
                 wellBehavedExecutions++;
             }
+        }
+        if (initializedOnce != null && failure == null) {
+            if (certainFailure == null
+                    && result != null
+                    && request.base == null
+                    && request.pins.isEmpty()
+                    && result.unjustified.isEmpty()) {
+                // In the well-behaved mode too: the explorer does not get this run.
+                certainFailure = result.failure();
+            }
+            refused =
+                    "not supported: accesses to shared memory, new threads or other events in the static"
+                            + " initializer of "
+                            + initializedOnce
+                            + ", which the JVM runs only once";
+            failure = refused;
         }
         resultOwed = true;
         super.resetIteration(iteration);
@@ -1061,14 +1218,29 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         abandoned = true;
     }
 
-    /** The scheduler calls this for the tasks that it stops before main. */
+    /**
+     * The scheduler calls this for the tasks that it stops before main. The event is a write,
+     * or an update of an atomic object, which stores without a write event; such an update
+     * counts also if it then does not store, as the value that decides this is not known here.
+     */
     @Override
     public synchronized void writtenAfterTheEnd(JmcRuntimeEvent event) {
         FieldLocation location = location(event);
         if (location.isStatic()) {
-            // The event of a write of a static field follows the write.
-            staticsWritten.add(location.toString());
+            if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+                // The event of a write of a static field follows the write.
+                staticsWritten.add(location.toString());
+            }
+        } else if (location.instance() != null) {
+            // The write of a field or an element reaches memory as well.
+            objectsWritten.put(location.instance(), Boolean.TRUE);
         }
+    }
+
+    private static boolean writesOrUpdates(JmcRuntimeEvent event) {
+        return event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                || (event.getType() == JmcRuntimeEvent.Type.READ_EVENT
+                        && event.getParam("updateWrites") != null);
     }
 
     @Override
@@ -1076,11 +1248,12 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
             throws HaltTaskException, HaltExecutionException {
         if (over) {
             // Not an event of the execution; see the field.
-            if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+            if (writesOrUpdates(event)) {
                 writtenAfterTheEnd(event);
             }
             return;
         }
+        noteAnInitializerThatRunsOnce();
         Long task = event.getTaskId();
         // Every beginning is counted here, also one that is rejected below and one of a run
         // the bound has stopped, so that every end finds its beginning. An end without one is
@@ -1477,15 +1650,20 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     private void read(Long task, JmcRuntimeEvent event) {
         FieldLocation location = location(event);
         if (!execution.isKnown(location)) {
+            rejectIfWrittenBefore(location);
             if (location.isStatic() && staticsWrittenBefore.contains(location.toString())) {
                 // Reported when the iteration is over: an exception thrown here would end
                 // only the task that reads.
-                failure =
-                        "the strategy jmt cannot tell the initial value of the static field "
-                                + location
-                                + ": an earlier run has written it, and static fields keep"
-                                + " their values between runs. Assign the field at the start"
-                                + " of the test method.";
+                if (failure == null) {
+                    failure =
+                            "the strategy jmt cannot tell the initial value of the static"
+                                    + " field "
+                                    + location
+                                    + ": an earlier run has written it, and static fields"
+                                    + " keep their values between runs. Assign the field at"
+                                    + " the start of the test method.";
+                    staleMemory = true;
+                }
                 abandoned = true;
             }
             // No write of this run has reached memory yet: memory holds the initial value.
@@ -1660,7 +1838,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
         if (location.isStatic()) {
             staticsWritten.add(location.toString());
         }
+        if (!location.isStatic() && location.instance() != null) {
+            objectsWritten.put(location.instance(), Boolean.TRUE);
+        }
         if (!execution.isKnown(location)) {
+            rejectIfWrittenBefore(location);
             // The event of a write of an instance field precedes the write; the event of a
             // write of a static field follows it, so the initial value is lost.
             boolean before = !location.isStatic();
@@ -1821,6 +2003,10 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
                 Object old = execution.volatileValue(location);
                 UnaryOperator<Object> newValue = access.getParam("updateValue");
                 Object value = newValue.apply(old);
+                if (!location.isStatic() && location.instance() != null) {
+                    // An update that succeeds stores without a write event.
+                    objectsWritten.put(location.instance(), Boolean.TRUE);
+                }
                 written(execution.volatileUpdate(task, location, value), value);
                 pendingValue.put(task, new ReadValue(old));
             } else {

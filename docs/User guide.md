@@ -396,6 +396,28 @@ had to wait until that thread had written the object to the field, with the reas
 that the run had not yet written, so executions may be missing`: the strategy does not run the executions in which the
 waiting thread goes on before the writing thread has reached the write.
 
+A check under `jmt` or `jmt-blocked` is also incomplete if a constructor writes a final field and can then give its
+object to other code before it ends. Another thread that reads the object in a data race is never shown the default
+value of that field. The check may name a constructor whose object reaches no other thread; nothing is lost then.
+
+Under `jmt` and `jmt-blocked` these cases are known and are not noticed: a check can end as completed although
+executions are missing, and in the first case it can also report a failure that no execution has.
+
+- Objects are told apart by the order in which they are first accessed. If threads access two objects of a class first,
+  in an order that depends on a value read in a data race, one object can be taken for the other. If you can, access
+  every shared object in the main thread before the first thread starts.
+- A thread makes more or fewer accesses to one location before an access that two executions share, as in
+  `if (r == 1) z = 1; z = 2;`.
+- A thread constructs another thread only under a condition, as in `if (r == 0) new Thread(..);`, before it constructs
+  a further thread.
+- The static initialiser of a class that is not instrumented, such as a class of a library or an enum, calls
+  instrumented code. The JVM runs it once, in the first execution; the later executions lack its events, and `jmt`
+  does not take them as executions.
+
+`jmt` does not model the guarantees of Java for final fields (JLS 17.5): it can report a failure in which a thread that
+got an object in a data race reads the default value of something reached through a final field of that object,
+although Java excludes that.
+
 ## A program that ends the check itself
 
 If main throws `HaltCheckerException.ok()` or `HaltCheckerException.timeout()`, the check ends at once and its result is
@@ -417,7 +439,9 @@ If a check with such a strategy finds no failure but has not seen all accesses, 
 such as `array elements not tracked in java.nio.ByteBuffer.wrap`: executions can be missing. The log says so, and
 `JmcModelCheckerReport.getIncomplete()` returns the reason; a JUnit test still passes. The reasons are:
 
-- The events are switched off, or `instrumentationLevel` is `sync_points_only`.
+- The events are switched off, or `instrumentationLevel` is `sync_points_only`. The strategies `jmt`, `jmt-blocked`
+  and `jmt-well-behaved` do not run at that level: the check ends with "not supported", since they need the events of
+  fields.
 - A library got an array of the program (as an array; for `Object` see below): what it does with the elements is not
   seen. An array made for the call alone, as for `String.format("%s", x)`, does not count. If the call came in a static
   initializer or before the check, all later checks of the JVM say so. Copy the elements in a loop instead, or let the
@@ -467,7 +491,7 @@ not repeat an execution" and names the first difference. This says nothing about
 
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
 - a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
-  start. The class can be one that the compiler adds, as for a `switch` over an enum;
+  start. The table that `javac` adds for a `switch` over an enum is not such a class: JMC leaves it filled once;
 - the clock, and random numbers other than those of `JmcRandom` and `ThreadLocalRandom`.
 
 The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
@@ -478,6 +502,11 @@ another such class:
 Config.size = 5;            // a write of a static field
 int x = Table.first;        // the first use of Table, which has a static initialiser
 ```
+
+Such a first use can also make the check hang, without a message: `trust` can give the turn to another thread while one
+thread is inside the static initialiser of a class. If that other thread uses the same class, it waits in the JVM for
+the initialiser, where JMC does not see it, and the check never ends. With the option `jmcManagedStatics=on`, described
+below, the check ends with "not supported" instead.
 
 There are two remedies:
 
@@ -520,6 +549,16 @@ Two more uses of static initialisers end a check with "not supported":
   instrumented, what the initialiser changed through such a class, a thread that JMC ends just after its initialiser
   has returned, and both refusals under `instrumentationLevel=sync_points_only`. With the option, the initialiser of a class
   runs again at the first use in every execution and its exception is the program's, as in Java.
+
+Under `jmt`, `jmt-blocked` and `jmt-well-behaved`, a check ends with "not supported" ("cannot tell the initial value of
+the field ...") when an execution reads or writes a field or an element of an object that is not created again in every
+execution, such as one that the test creates before the check, after an earlier execution has written any field or
+element of it: create the object inside the test method, so that every execution has its own. A counter that the test
+keeps over all executions on purpose belongs, with the code that changes it, in a class with
+`@JmcIgnoreInstrumentation`.
+Not noticed: a change or a read that JMC is not told of, such as one of a collection of the Java library (`ArrayList`,
+`HashMap`), an element set in a `Vector` or `Stack` or a read of one (`get`, `size`), or an access in code that is
+not instrumented; the execution then goes on from the changed object.
 
 An enum constant is one object for the whole JVM: it is not created again in every execution, and its fields are not
 set again. A check ends with "not supported" when instrumented code, or the enum itself, reads or writes a field of a
@@ -612,6 +651,25 @@ instrumented, or by reflection (both are seen with `jmcManagedStatics=on`, refle
 `Field.set`); every such set-up with `instrumentationLevel=sync_points_only`; what the set-up changes in a logger, such as
 its level or the messages that a logger of your own keeps; an object or a value that the initializer of one class puts
 into a static field of another; and the identity of an object that cannot change, if a program compares it or locks it.
+
+Wrong values without a message. Without `jmcManagedStatics`, three kinds of program get, from the second execution of
+a check on, values that Java never gives:
+
+- The static initialiser of an enum writes a static field of another class, as in
+  `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
+  every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
+- A class that the agent leaves out has a static initialiser that sets a static field, uses an instrumented class
+  whose initialiser reads that field, and sets the field again. Only the initialiser of the instrumented class runs
+  again, and it reads the last value of the field, not the one the field had at that point. Under `random`, `pct` and
+  `trust`.
+- Two static fields refer to one object, and the initialisers of two classes change it, each through another field,
+  for example by adding to one list. When JMC runs them again the changes can come in another order. `random` and
+  `pct` then report the other order; `trust` gives no value and ends with "This is no result about the program".
+
+With `jmcManagedStatics=on` the third kind gets Java's values, and the first two end as not supported: "class ... is
+used by a static initializer that runs once, not in every execution". This refusal is raised inside an initialiser
+that the JVM runs once, so the JVM takes that enum or class as failed: a later check in the same JVM that uses it ends
+with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with "not supported".
 
 ## Visualizing the execution graphs
 

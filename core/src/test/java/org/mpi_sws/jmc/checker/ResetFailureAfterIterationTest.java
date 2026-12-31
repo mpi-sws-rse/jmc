@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
@@ -162,12 +161,11 @@ class ResetFailureAfterIterationTest {
 
     /**
      * The iteration succeeds, a class is recorded during the reset, and the reset then fails: the
-     * refusal should be reported, as the failure can be its consequence.
+     * refusal is reported, as the failure can be its consequence.
      *
      * @throws Exception if the child cannot be run
      */
     @Test
-    @Disabled("the checker reports a RuntimeException of the reset, not a refusal recorded in it")
     void refusalInsideTheResetWinsOverTheResetFailure() throws Exception {
         assertRefusedForTheClass(child("inReset"));
     }

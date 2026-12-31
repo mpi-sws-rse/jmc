@@ -31,13 +31,13 @@ public class WgTrustEstimationStrategy extends TrustEstimationStrategy {
     /**
      * Creates the strategy, injecting a {@link WgTrustEstimator} into the base Trust-estimation strategy.
      *
-     * @param randomSeed seed for the fallback scheduling policy.
+     * @param randomSeed seed for the choices of the estimator and for the fallback scheduling policy.
      * @param policy the TruSt fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for results.
      */
     public WgTrustEstimationStrategy(Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath) {
-        super(randomSeed, policy, debug, reportPath, new WgTrustEstimator());
+        super(randomSeed, policy, debug, reportPath, new WgTrustEstimator(randomSeed));
     }
 
     /** Writes the per-trial estimates, final mean, and per-trial tree logs under {@code wg-trust-*}. */

@@ -243,7 +243,6 @@ class S5ConstantsTest {
 
     /** The table of the switch is in a class that the compiler makes, so the advice has to be another one. */
     @Test
-    @RefusedAtFirstUse
     void cf2_enumSwitch() {
         IntSupplier source = new EnumSwitch();
         refused("switch", "", source);

@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.random.RandomGenerator;
 import java.util.random.RandomGeneratorFactory;
 
 /**
@@ -28,14 +29,15 @@ import java.util.random.RandomGeneratorFactory;
  * root-to-leaf walk yields one unbiased point estimate of {@code C(P)}; the mean over trials
  * estimates {@code C(P)}.
  *
- * <p><b>TODO (unseeded randomness — to revisit together in future):</b> {@link #pickNextOption} (and
- * {@link #pickNextOptionBW}) creates a fresh {@code Xoshiro256PlusPlus} generator on every call
- * instead of drawing from the strategy's configured seed, so the sampling is not reproducible from
- * the seed. This should use a single seeded generator so runs are deterministic given a seed.
+ * <p>All choices are drawn from one generator that is made from the seed of the check, so the same seed
+ * gives the same walks. {@link #reset} does not start it again: the trials of a check stay independent.
  */
 public class TrustEstimator implements MetaTreeEstimator {
 
     private static final Logger LOGGER = LogManager.getLogger(TrustEstimator.class);
+
+    /** The source of all choices of the estimator in a check. */
+    protected final RandomGenerator random;
 
     /** Set when the sampled child requires a guided re-execution to be reached. */
     protected boolean reExecutionNeeded = false;
@@ -54,6 +56,15 @@ public class TrustEstimator implements MetaTreeEstimator {
 
     /** Maps a pending child item to the tree-log id reserved for it. */
     protected Map<ExplorationStack.Item, Long> nextGraphIds = new HashMap<>();
+
+    /**
+     * Creates the estimator.
+     *
+     * @param seed the seed of the check.
+     */
+    public TrustEstimator(long seed) {
+        random = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create(seed);
+    }
 
     /**
      * Samples the branching at the current node of {@code D(P)}.
@@ -136,8 +147,8 @@ public class TrustEstimator implements MetaTreeEstimator {
      * @return the chosen child.
      */
     protected ExplorationStack.Item pickNextOption(List<ExplorationStack.Item> items, ExplorationStack stack, Algo alg) {
-        // Pick a random int value between 0 and items.size() (both inclusive)
-        int randomIndex = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create().nextInt(items.size());
+        // Below items.size()
+        int randomIndex = random.nextInt(items.size());
         return items.get(randomIndex);
     }
 
@@ -236,7 +247,7 @@ public class TrustEstimator implements MetaTreeEstimator {
      * @param alg the algorithm driver.
      */
     private void pickNextOptionBW(List<ExplorationStack.Item> items, ExplorationStack stack, Algo alg) {
-        int randomIndex = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create().nextInt(items.size());
+        int randomIndex = random.nextInt(items.size());
         ExplorationStack.Item item = items.get(randomIndex);
         updateGraphId(item);
         if (item.getType() != ExplorationStack.ItemType.FLW) {

@@ -38,6 +38,9 @@ final class JmcThreadName {
     /** The thread that has the name now; null for main, whose thread is the checker's. */
     private Thread thread;
 
+    /** What {@code Thread.currentThread()} gives in main or in a thread of a pool; null before the first call. */
+    private JmcThread object;
+
     /** The name while there is no thread. */
     private String name;
 
@@ -103,6 +106,15 @@ final class JmcThreadName {
             main = new JmcThreadName("main", (String) null);
         }
         return main;
+    }
+
+    /** The object by which the program knows main or a thread of a pool, or null. Only that thread asks. */
+    synchronized JmcThread object() {
+        return object;
+    }
+
+    synchronized void setObject(JmcThread object) {
+        this.object = object;
     }
 
     /** The name, for JMC itself. */

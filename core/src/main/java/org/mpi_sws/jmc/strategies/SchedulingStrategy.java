@@ -43,12 +43,14 @@ public interface SchedulingStrategy {
     void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException;
 
     /**
-     * Tells of a write by a task that is being stopped because the execution has ended, for example in
-     * a {@code finally} block. It is no event of the execution and is not given to {@link #updateEvent},
-     * but the value stays in memory: a strategy that takes the value of a static field for its initial
-     * one in the next execution has to know of the write. Must not throw.
+     * Tells of a write, or of an update of an atomic object, which may have left the value as it was,
+     * by a task that is being stopped because the execution has ended, for example in a {@code finally}
+     * block. It is no event of the execution and is not given to {@link #updateEvent}, but the value
+     * stays in memory: a strategy that takes the value of a static field, or of a field of an object
+     * that is not created again, for its initial one in the next execution has to know of the write.
+     * Must not throw.
      *
-     * @param event the write
+     * @param event the write, or the read event of the update
      */
     default void writtenAfterTheEnd(JmcRuntimeEvent event) {}
 
@@ -230,6 +232,13 @@ public interface SchedulingStrategy {
      * @param object the object or array
      */
     default void created(Long taskId, Object object) {}
+
+    /**
+     * Called by the task that makes a new task, such as a thread that is not started yet. This is no event.
+     *
+     * @param taskId the new task
+     */
+    default void newTask(Long taskId) {}
 
     /**
      * Whether {@link #created} is called. A strategy that defines that method has to return {@code true} here: the call
