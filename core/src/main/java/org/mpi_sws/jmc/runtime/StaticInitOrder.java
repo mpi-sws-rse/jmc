@@ -209,7 +209,10 @@ public final class StaticInitOrder {
     /** The entries of {@link #FAILED_IN} for initializers that have begun late. */
     private static final Map<Object, String> LATE_FAILURES = new ConcurrentHashMap<>();
 
-    /** The classes whose initializer has begun late and has not registered its class yet. */
+    /**
+     * The classes whose initializer has begun late and has not registered its class yet; for the table of a switch,
+     * which never registers, has not ended yet.
+     */
     private static final Set<Class<?>> BEGUN_LATE = ConcurrentHashMap.newKeySet();
 
     /**
