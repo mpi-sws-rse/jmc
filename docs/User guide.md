@@ -767,6 +767,12 @@ argument that the constructor of such a subclass computes for `super(...)`. The 
 the program that JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen
 under `random`, `pct`, `fair-pct` and `trust`; `trust` refuses some of these programs. Instrument such subclasses too.
 
+The same happens without a subclass if code that is not instrumented reads a static field of the class through
+`java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class with
+`Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and undoes it.
+Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's values. Calling a
+static method or a constructor by reflection, or a static method by a method handle, gave Java's values with the option.
+
 In the second, the subclass that is not instrumented also has a static initialiser of its own; a static field with a
 computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole check, and
 what it writes too. Each of these is enough:
