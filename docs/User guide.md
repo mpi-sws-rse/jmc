@@ -714,10 +714,11 @@ a check on, values that Java never gives:
 - A static field that has no value in its declaration, as `static int count;`, keeps the value of the execution
   before, and so does one that a static initialiser changes without setting it first, as in `static { count++; }`.
   Code that reads a static field before the initialiser has set it gets the last value and not the default. A later
-  check in the same JVM starts from the last value too. In Java, write `static int count = 0;` instead; this does not
-  help code that reads the field before its initialiser has set it. Under every strategy except `jmt`; `mp-state`
-  refuses a write to such a field if the class has no static initialiser. `jmt` ends with an error that names the
-  field, but not for a value that an earlier check has left.
+  check in the same JVM starts from the last value too. A check can so report a failure that Java excludes, or end as
+  completed although the program fails. In Java, write `static int count = 0;` instead; this does not help code that
+  reads the field before its initialiser has set it. Under every strategy except `jmt`; `mp-state` refuses a write to
+  such a field if the class has no static initialiser. `jmt` ends with an error that names the field, but a value that
+  an earlier check has left is taken without a message under `jmt` too.
 - The static initialiser of an enum writes a static field of another class, as in
   `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
   every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
