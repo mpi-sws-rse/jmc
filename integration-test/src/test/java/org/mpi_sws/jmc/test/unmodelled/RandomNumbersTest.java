@@ -22,9 +22,9 @@ import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 /** A strategy that repeats executions refuses random numbers of Java that no seed determines, by name. */
 class RandomNumbersTest {
 
-    private static final String SOURCE = RandomNumberPrograms.class.getName() + "$Source";
+    private static final String SOURCE = "org.mpi_sws.jmc.test.unmodelled.RandomNumberPrograms$Source";
 
-    private static final String GIVER = RandomNumberPrograms.class.getName() + "$Giver";
+    private static final String GIVER = "org.mpi_sws.jmc.test.unmodelled.RandomNumberPrograms$Giver";
 
     private static JmcModelCheckerReport check(String strategy, Runnable program) throws JmcCheckerException {
         return new JmcModelChecker(
@@ -108,7 +108,10 @@ class RandomNumbersTest {
         assertTrue(message.contains("code of the program on a thread that JMC does not control"), message);
     }
 
-    private static final List<String> REPEATING = List.of("trust", "must", "mp-state");
+    // No constant: a static initializer of this class would be refused with managed statics.
+    private static List<String> repeating() {
+        return List.of("trust", "must", "mp-state");
+    }
 
     private static void assertRefused(String strategy, String program, String ofClass) {
         String message =
@@ -126,11 +129,11 @@ class RandomNumbersTest {
         assumeFalse(
                 "on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY)),
                 "a class that a test has used outside a check is refused by another rule");
-        // The JVM initializes them here, outside a check; each check runs the initializers again.
-        for (String program : List.of("source", "reader", "giver")) {
+        // The JVM initializes three classes here, outside a check; each check runs the initializers again.
+        for (String program : List.of("reader", "giver")) {
             RandomNumberPrograms.run(program);
         }
-        for (String strategy : REPEATING) {
+        for (String strategy : repeating()) {
             assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
             assertRefused(strategy, "source", "the static initializer of class " + SOURCE);
             assertRefused(strategy, "source by reflection", "the static initializer of class " + SOURCE);
@@ -145,7 +148,7 @@ class RandomNumbersTest {
     @Test
     void aClassThatOnlyAnEarlierCheckHasUsed() {
         assertDoesNotThrow(() -> check("random", () -> RandomNumberPrograms.run("used in a check")));
-        for (String strategy : REPEATING) {
+        for (String strategy : repeating()) {
             assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
             assertRefused(strategy, "used in a check", "");
             assertDoesNotThrow(() -> check(strategy, () -> RandomNumberPrograms.run("seeds")), strategy);
