@@ -686,9 +686,10 @@ supported outside a check").
 No thread may hold a lock or a monitor that instrumented code has taken when a check starts: the check is refused then.
 This section does not cover a thread of the test that runs instrumented code while a check runs.
 
-**Static fields.** Every execution runs the static initializers again. So what a set-up before the check leaves in a
-static field is gone, and an object that it got from one is no longer the object in the field. The check ends with "not
-supported" and names the field if it reads a static field that
+**Static fields.** Every execution runs the static initializers again, but without `jmcManagedStatics` it does not
+first set the fields back to their default values (see "Wrong values without a message" below). So what a set-up
+before the check leaves in a static field is gone, and an object that it got from one is no longer the object in the
+field. The check ends with "not supported" and names the field if it reads a static field that
 
 - instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
 - such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
@@ -705,9 +706,13 @@ instrumented, or by reflection (both are seen with `jmcManagedStatics=on`, refle
 its level or the messages that a logger of your own keeps; an object or a value that the initializer of one class puts
 into a static field of another; and the identity of an object that cannot change, if a program compares it or locks it.
 
-Wrong values without a message. Without `jmcManagedStatics`, three kinds of program get, from the second execution of
+Wrong values without a message. Without `jmcManagedStatics`, four kinds of program get, from the second execution of
 a check on, values that Java never gives:
 
+- A static field that has no value in its declaration, as `static int count;`, keeps the value of the execution
+  before, and so does one that a static initialiser changes without setting it first, as in `static { count++; }`.
+  Code that reads a static field before the initialiser has set it gets the last value and not the default. Under
+  `random`, `pct` and `trust`; `jmt` ends with an error that names the field.
 - The static initialiser of an enum writes a static field of another class, as in
   `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
   every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
@@ -719,10 +724,11 @@ a check on, values that Java never gives:
   for example by adding to one list. When JMC runs them again the changes can come in another order. `random` and
   `pct` then report the other order; `trust` gives no value and ends with "This is no result about the program".
 
-With `jmcManagedStatics=on` the third kind gets Java's values, and the first two end as not supported: "class ... is
-used by a static initializer that runs once, not in every execution". This refusal is raised inside an initialiser
-that the JVM runs once, so the JVM takes that enum or class as failed: a later check in the same JVM that uses it ends
-with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with "not supported".
+With `jmcManagedStatics=on` the first and the fourth kind get Java's values, and the second and the third end as not
+supported: "class ... is used by a static initializer that runs once, not in every execution". This refusal is raised
+inside an initialiser that the JVM runs once, so the JVM takes that enum or class as failed: a later check in the same
+JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with
+"not supported".
 
 ## Visualizing the execution graphs
 
