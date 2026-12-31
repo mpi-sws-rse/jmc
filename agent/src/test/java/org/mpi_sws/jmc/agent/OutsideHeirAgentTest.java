@@ -21,7 +21,8 @@ import java.util.stream.Stream;
  * Subclasses outside the agent's packages of classes inside them, checked under {@code
  * -javaagent}. With the option {@code jmcManagedStatics=on} the JVM's initialization of such a
  * subclass does not initialize the class inside. The agent refuses every check of the JVM that
- * loads such a subclass if the class inside has static state, whatever the subclass has.
+ * loads such a subclass if the class inside has static state, whatever the subclass has. A class
+ * inside that the JVM initializes itself does not count, but one above it does.
  *
  * <p>Each case runs {@link OutsideHeirScenarios} in a JVM of its own, because the refusal lasts
  * for the life of the JVM. A program uses the subclass for the first time and gives a number of
@@ -57,18 +58,16 @@ class OutsideHeirAgentTest {
         {"eager-creation", "11", OUTSIDE + "EagerHeir", BASE},
         {"constants", "61", OUTSIDE + "ConstantHeir", BASE},
         {"middle-without-file", "61", OutsideHeirScenarios.HAND_MIDDLE, BASE},
-        {
-            "bare-without-file",
-            "60",
-            OutsideHeirScenarios.HAND_HEIR,
-            OutsideHeirScenarios.BARE
-        },
+        {"finalizer-below-base", "61", OUTSIDE + "LowFinalizerHeir", BASE},
+        {"ignored-below-base", "61", OUTSIDE + "LowIgnoredHeir", BASE},
+        {"bare-without-file", "60", OutsideHeirScenarios.HAND_HEIR, OutsideHeirScenarios.BARE},
     };
 
     /**
      * Programs that are not refused, with Java's value. The superclass has written one before
      * the subclass is used, except where it has no static state ({@code stateless-base} and the
      * two after it, {@code bare-with-file}); in one of these the subclass writes the one itself.
+     * In {@code finalizer-base} and {@code ignored-base} the superclass sets only its own field.
      */
     private static final String[][] SUPPORTED = {
         {"interface", "61"},
@@ -78,6 +77,8 @@ class OutsideHeirAgentTest {
         {"stateless-base-changed", "40"},
         {"stateless-base-writing", "31"},
         {"bare-with-file", "60"},
+        {"finalizer-base", "60"},
+        {"ignored-base", "60"},
     };
 
     /**
@@ -96,6 +97,16 @@ class OutsideHeirAgentTest {
         {"class-by-name", "41"},
     };
 
+    /**
+     * Programs in which outside code uses a class inside by its name, without a subclass outside
+     * and without a static field that the agent manages, with Java's value.
+     */
+    private static final String[][] BY_NAME = {
+        {"argument", "11"},
+        {"field-of-finalizer-class", "61"},
+        {"field-of-ignored-class", "61"},
+    };
+
     static Stream<Arguments> refused() {
         return withStrategies(List.of(REFUSED));
     }
@@ -106,6 +117,10 @@ class OutsideHeirAgentTest {
 
     static Stream<Arguments> byReflection() {
         return withStrategies(List.of(BY_REFLECTION));
+    }
+
+    static Stream<Arguments> byName() {
+        return withStrategies(List.of(BY_NAME));
     }
 
     static Stream<Arguments> all() {
@@ -120,6 +135,7 @@ class OutsideHeirAgentTest {
         List<String[]> programs = new ArrayList<>(List.of(REFUSED));
         programs.addAll(List.of(SUPPORTED));
         programs.addAll(List.of(BY_REFLECTION));
+        programs.addAll(List.of(BY_NAME));
         return programs;
     }
 
@@ -138,17 +154,34 @@ class OutsideHeirAgentTest {
                                                 }));
     }
 
-    /** The whole message of the refusal. */
+    /** The whole message of the refusal for a class inside whose static state is known. */
     static String refusal(String heir, String base) {
+        return refusal(heir, base, ", which has a static initializer or static fields");
+    }
+
+    /** The whole message of the refusal for a superclass whose class file is not read. */
+    static String unread(String heir, String above) {
+        return refusal(
+                heir,
+                above,
+                ", whose class file could not be read and which may have a static initializer or"
+                        + " static fields");
+    }
+
+    private static String refusal(String heir, String base, String what) {
         return "not supported: class "
                 + heir
                 + ", which is outside the instrumented packages, extends class "
                 + base
-                + ", which has a static initializer or static fields; a use of class "
+                + what
+                + "; a use of class "
                 + heir
-                + " by code that is not instrumented would not initialize class "
+                + " by code that is not instrumented may run before class "
                 + base
-                + "; no check in this JVM gives a result; have class "
+                + " is initialized, or without initializing it; this check and every later one in"
+                + " this JVM end without a result, also if they do not use class "
+                + heir
+                + "; have class "
                 + heir
                 + " instrumented too (instrumentingPackages, and not in excludedPackages)";
     }
@@ -218,18 +251,23 @@ class OutsideHeirAgentTest {
      * </ul>
      *
      * <p>In the others the class inside would not be initialized, or too late. In {@code
-     * middle-without-file} the message names the class in the middle: the agent is shown it when
-     * the JVM loads it as the superclass, and the class above it is inside.
+     * middle-without-file} the message names the class in the middle: when the agent is shown the
+     * subclass, it knows nothing of the one above, which the JVM loads next; the agent is then
+     * shown that one, and the class above it is inside. In {@code finalizer-below-base} and {@code
+     * ignored-below-base} the JVM initializes the class inside that is next above the subclass,
+     * but the initializer of the class above that one is moved, and the message names this one.
      */
     @ParameterizedTest
     @MethodSource("refused")
     void aSubclassOfAClassWithStaticStateIsRefused(
             String strategy, String program, String java, String heir, String base)
             throws Exception {
+        String message =
+                program.equals("bare-without-file") ? unread(heir, base) : refusal(heir, base);
         ChildJvm.Result result = run(program, strategy, ON);
-        fact(result, "FIRST", refusal(heir, base));
+        fact(result, "FIRST", message);
         fact(result, "FIRST_STARTED", 1);
-        fact(result, "SECOND", refusal(heir, base));
+        fact(result, "SECOND", message);
         fact(result, "SECOND_STARTED", 1);
     }
 
@@ -241,6 +279,9 @@ class OutsideHeirAgentTest {
      * execution: to set its own counter, or a field of another class inside. The JVM runs it once.
      * This is the limit of all static state outside the packages, with or without a superclass
      * inside; the counter has it without the option too.
+     *
+     * <p>In {@code finalizer-base} and {@code ignored-base} the JVM initializes the class inside
+     * at the use of the subclass, as in Java. It does so once, and nothing changes the field.
      */
     @ParameterizedTest
     @MethodSource("supported")
@@ -266,6 +307,31 @@ class OutsideHeirAgentTest {
     @MethodSource("byReflection")
     void aUseByReflectionOrAHandleGivesNoWrongValue(String strategy, String program, String java)
             throws Exception {
+        ChildJvm.Result result = run(program, strategy, ON);
+        if (!String.valueOf(result.get("FIRST")).startsWith("not supported: ")) {
+            gives(result, "FIRST", java);
+        }
+    }
+
+    /**
+     * Another value than Java's must not pass without a refusal.
+     *
+     * <p>In {@code argument} the outside code is {@code new Argued(Written.get())}. Java
+     * initializes the class at the {@code new} instruction, before it evaluates the argument, so
+     * the argument is the one that the initializer has written. The agent has moved the
+     * initializer, and the first call that runs it is at the entry of the constructor, after the
+     * argument: it is zero.
+     *
+     * <p>In the other two the outside code reads a static field of a class inside that has a
+     * finalizer or is left out. The JVM initializes that class, so the access is not one that the
+     * agent reports, and its value is right. But the class extends one whose initializer the agent
+     * has moved. Java runs that one first; here the JVM runs the emptied one, and no call follows,
+     * so what it writes is missing.
+     */
+    @ParameterizedTest
+    @MethodSource("byName")
+    void aUseOfAClassInsideByOutsideCodeGivesNoWrongValue(
+            String strategy, String program, String java) throws Exception {
         ChildJvm.Result result = run(program, strategy, ON);
         if (!String.valueOf(result.get("FIRST")).startsWith("not supported: ")) {
             gives(result, "FIRST", java);
@@ -322,7 +388,12 @@ class OutsideHeirAgentTest {
         "BASE_PLAIN_FIELD, true",
         "BASE_CONSTANT_NOT_FINAL, true",
         "BASE_CONSTANT_THEN_PLAIN, true",
-        "BASE_WITHOUT_FILE, true",
+        "BASE_FINALIZER, false",
+        "BASE_IGNORED, false",
+        "BASE_PUBLIC_FINALIZER, true",
+        "FINALIZER_BETWEEN, true",
+        "IGNORED_BETWEEN, true",
+        "CHAIN_AT_LIMIT, false",
         "INSIDE_BETWEEN, true",
         "OUTSIDE_BETWEEN, true",
         "OFF, false",
@@ -333,6 +404,18 @@ class OutsideHeirAgentTest {
         String want = refusal(OutsideHeirScenarios.HAND_HEIR, OutsideHeirScenarios.BARE);
         fact(result, key, refused ? want : null);
         fact(result, key + "_SAME", true);
+    }
+
+    /** What is not read could have static state: a class file, and the end of a long chain. */
+    @Test
+    void aSuperclassThatIsNotReadIsRefused() throws Exception {
+        String heir = OutsideHeirScenarios.HAND_HEIR;
+        ChildJvm.Result result = decisions();
+        fact(result, "BASE_WITHOUT_FILE", unread(heir, OutsideHeirScenarios.BARE));
+        fact(result, "BASE_WITHOUT_FILE_SAME", true);
+        String last = OutsideHeirScenarios.CHAIN + (OutsideHeirScenarios.LIMIT + 1);
+        fact(result, "CHAIN_ABOVE_LIMIT", unread(heir, last));
+        fact(result, "CHAIN_ABOVE_LIMIT_SAME", true);
     }
 
     /** A class inside the packages that the options exclude is outside. */

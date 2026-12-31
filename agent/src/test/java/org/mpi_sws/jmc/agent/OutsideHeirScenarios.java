@@ -54,6 +54,12 @@ public final class OutsideHeirScenarios {
     /** Another class inside the packages, below {@link #BARE}. */
     static final String NEAR = "org.mpi_sws.jmcagentfixtures.hand.Near";
 
+    /** The beginning of the names of the outside classes in a long chain. */
+    static final String CHAIN = "org.mpi_sws.jmcoutside.Chain";
+
+    /** The number of superclasses that the agent looks at. */
+    static final int LIMIT = 255;
+
     private static final String BASE = "org.mpi_sws.jmcagentfixtures.heirs.Base";
 
     private static final int CLASS = Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER;
@@ -162,6 +168,20 @@ public final class OutsideHeirScenarios {
                                 .with(HAND_MIDDLE, plain(HAND_MIDDLE, BASE))
                                 .without(HAND_MIDDLE)
                                 .with(HAND_HEIR, heirOf(HAND_MIDDLE)));
+            case "finalizer-base":
+                return HeirUser::callFinalizerHeir;
+            case "finalizer-below-base":
+                return HeirUser::callLowFinalizerHeir;
+            case "ignored-base":
+                return HeirUser::callIgnoredHeir;
+            case "ignored-below-base":
+                return HeirUser::callLowIgnoredHeir;
+            case "argument":
+                return HeirUser::createArgued;
+            case "field-of-finalizer-class":
+                return HeirUser::readFinalizerField;
+            case "field-of-ignored-class":
+                return HeirUser::readIgnoredField;
             case "reflected-method":
                 return KeptUser::invokeMethod;
             case "reflected-constructor":
@@ -359,7 +379,24 @@ public final class OutsideHeirScenarios {
                         base().field(STATIC_FINAL, "f", "I", 5).field(STATIC, "g", "I", null)));
         decide("BASE_WITHOUT_FILE", heir(), bareFile(base()).without(BARE));
 
+        // The JVM initializes the class inside itself.
+        decide("BASE_FINALIZER", heir(), bareFile(finalizer(clinit(base()))));
+        decide("BASE_IGNORED", heir(), bareFile(ignored(clinit(base()))));
+        // The agent takes only a protected method for a finalizer.
+        decide(
+                "BASE_PUBLIC_FINALIZER",
+                heir(),
+                bareFile(clinit(base()).method(Opcodes.ACC_PUBLIC, "finalize", "()V")));
+
         // Two steps up.
+        decide(
+                "FINALIZER_BETWEEN",
+                source(CLASS, HAND_HEIR, NEAR),
+                stateful().with(NEAR, finalizer(clinit(source(CLASS, NEAR, BARE))).bytes()));
+        decide(
+                "IGNORED_BETWEEN",
+                source(CLASS, HAND_HEIR, NEAR),
+                stateful().with(NEAR, ignored(clinit(source(CLASS, NEAR, BARE))).bytes()));
         decide(
                 "INSIDE_BETWEEN",
                 source(CLASS, HAND_HEIR, NEAR),
@@ -368,6 +405,10 @@ public final class OutsideHeirScenarios {
                 "OUTSIDE_BETWEEN",
                 source(CLASS, HAND_HEIR, HAND_MIDDLE),
                 stateful().with(HAND_MIDDLE, source(CLASS, HAND_MIDDLE, BARE).bytes()));
+
+        // As many superclasses outside, all with a class file, as are looked at, and one more.
+        decide("CHAIN_AT_LIMIT", source(CLASS, HAND_HEIR, CHAIN + 1), chain(LIMIT));
+        decide("CHAIN_ABOVE_LIMIT", source(CLASS, HAND_HEIR, CHAIN + 1), chain(LIMIT + 1));
 
         // Which classes are outside.
         String excluded = "org.mpi_sws.jmcagentfixtures.hand.Excluded";
@@ -399,6 +440,24 @@ public final class OutsideHeirScenarios {
 
     private static Source clinit(Source source) {
         return source.method(Opcodes.ACC_STATIC, "<clinit>", "()V");
+    }
+
+    private static Source finalizer(Source source) {
+        return source.method(Opcodes.ACC_PROTECTED, "finalize", "()V");
+    }
+
+    private static Source ignored(Source source) {
+        return source.annotation("Lorg/mpi_sws/jmc/annotations/JmcIgnoreInstrumentation;");
+    }
+
+    /** A chain of outside classes; the first extends the second, and the last {@code Object}. */
+    private static Loader chain(int length) {
+        Loader loader = new Loader();
+        for (int i = 1; i <= length; i++) {
+            String above = i < length ? CHAIN + (i + 1) : OBJECT;
+            loader.with(CHAIN + i, source(CLASS, CHAIN + i, above).bytes());
+        }
+        return loader;
     }
 
     private static Loader bareFile(Source bare) {

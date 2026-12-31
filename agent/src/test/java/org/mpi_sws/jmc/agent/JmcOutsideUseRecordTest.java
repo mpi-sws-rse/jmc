@@ -156,8 +156,8 @@ class JmcOutsideUseRecordTest {
      */
     @Test
     void anErrorOfTheLoaderAtTheSuperclassCountsAsAMissingClassFile() throws Exception {
-        String refusal = OutsideHeirAgentTest.refusal("outside.Sub", "inside.Owner");
-        run("loader-error-superclass", "SUB", refusal);
+        String unread = OutsideHeirAgentTest.unread("outside.Sub", "inside.Owner");
+        run("loader-error-superclass", "SUB", unread);
     }
 
     /** The loader that defines a class need not be the one that was asked for it. */

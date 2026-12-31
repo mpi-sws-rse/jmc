@@ -1,6 +1,10 @@
 package org.mpi_sws.jmcoutside.heirs;
 
+import org.mpi_sws.jmcagentfixtures.heirs.Argued;
+import org.mpi_sws.jmcagentfixtures.heirs.FinalizerBelowBase;
+import org.mpi_sws.jmcagentfixtures.heirs.IgnoredBelowBase;
 import org.mpi_sws.jmcagentfixtures.heirs.InsideHeir;
+import org.mpi_sws.jmcagentfixtures.heirs.Written;
 
 import java.util.function.IntSupplier;
 
@@ -154,5 +158,68 @@ public class HeirUser {
      */
     public static int callWriting() {
         return WritingHeir.own();
+    }
+
+    /**
+     * Calls the static method of {@link FinalizerHeir}.
+     *
+     * @return six
+     */
+    public static int callFinalizerHeir() {
+        return FinalizerHeir.sixOfSuper();
+    }
+
+    /**
+     * Calls the static method of {@link LowFinalizerHeir}.
+     *
+     * @return six
+     */
+    public static int callLowFinalizerHeir() {
+        return LowFinalizerHeir.sixOfSuper();
+    }
+
+    /**
+     * Calls the static method of {@link IgnoredHeir}.
+     *
+     * @return six
+     */
+    public static int callIgnoredHeir() {
+        return IgnoredHeir.sixOfSuper();
+    }
+
+    /**
+     * Calls the static method of {@link LowIgnoredHeir}.
+     *
+     * @return six
+     */
+    public static int callLowIgnoredHeir() {
+        return LowIgnoredHeir.sixOfSuper();
+    }
+
+    /**
+     * Makes an {@link Argued}, whose initializer writes what the argument reads.
+     *
+     * @return one
+     */
+    public static int createArgued() {
+        return new Argued(Written.get()).number();
+    }
+
+    /**
+     * Reads the static field of {@link FinalizerBelowBase}.
+     *
+     * @return six
+     */
+    public static int readFinalizerField() {
+        return FinalizerBelowBase.six;
+    }
+
+    /**
+     * Reads the static field of {@link IgnoredBelowBase}.
+     *
+     * @return six
+     */
+    public static int readIgnoredField() {
+        return IgnoredBelowBase.six;
     }
 }
