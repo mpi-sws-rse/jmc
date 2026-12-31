@@ -137,15 +137,12 @@ states.
     the agent (array elements and atomic updates only with the agent option `readValues`). Elsewhere, and for
     memory behind library classes such as a list, it is not noticed, and the check can pass where the program
     fails. Details of this check: an atomic update by such code counts as a write even when it changed
-    nothing. What a static initialiser sets up when such code is the first to use a class is taken for the
-    class's ordinary initial state and does not count. That is a rule of thumb: an initialiser that changes
-    an object which existed before, records its thread or the time, or copies memory that the program changes
-    later goes unnoticed; an initialiser's write to a static field of another class (one whose own initialiser
-    is not running at that moment) counts, and a later read of it is reported, even where the program's own
-    first use of the class would have made that write; and once such code has read a place that still counts
-    as written by such code, of any process, the initial values of any class it uses first count too, and a
-    later read of them is reported. Two classes of the same name from different class loaders are not told
-    apart. A process
+    nothing. A class that only such code has used does not keep what its static initialiser set up there: the
+    initialiser runs again when main or a process first uses the class, as in the program. This needs a class
+    that JMC initialises again in each execution. Not noticed is an initialiser that changed, while such code ran
+    it, an object which existed before. If it wrote a static field of another class there, a later use of that class
+    is refused, even where the program's own first use would have made that write. Two classes of the same name from
+    different class loaders are not told apart. A process
     that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
     never ends, and neither does the run; catch the exceptions of your program only.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
