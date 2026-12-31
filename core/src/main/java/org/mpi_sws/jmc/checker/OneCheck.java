@@ -4,11 +4,14 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.CheckLimits;
 import org.mpi_sws.jmc.runtime.GenerationCarrier;
+import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
 
 /**
@@ -24,6 +27,16 @@ import org.mpi_sws.jmc.runtime.JmcRefusal;
  * each check that runs while the thread waits.
  */
 public final class OneCheck {
+
+    private static final Logger LOGGER = LogManager.getLogger(OneCheck.class);
+
+    /** What a check with managed static initialisation does not see. */
+    private static final String UNSEEN_INITIALISER =
+            "With jmcManagedStatics=on, a check can miss the static initialiser of an instrumented class, or run it too"
+                    + " late, without another message: if a class that is not instrumented extends the class and has a"
+                    + " static initialiser of its own, or if code that is not instrumented is the first to use the"
+                    + " class. The result of the check can then be wrong. Leave the option out for a program with such a"
+                    + " class. The user guide says more.";
 
     /** How long the first check waits for an earlier one, in milliseconds; the default is 10 s. */
     private static final long WAIT_MILLIS =
@@ -158,10 +171,13 @@ public final class OneCheck {
 
     /**
      * Begins the limits of a check. A thread that waits already is one of them: its own note can be gone, because
-     * several checks can run while it waits.
+     * several checks can run while it waits. With managed static initialisation, warns of what the check does not see.
      */
     static void beginLimits() {
         CheckLimits.begin();
+        if ("on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY))) {
+            LOGGER.warn(UNSEEN_INITIALISER);
+        }
         WAITING.forEach(OneCheck::noteAttempt);
     }
 

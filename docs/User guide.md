@@ -775,6 +775,9 @@ message says so. Seen in every check of small programs under `random`, `pct`, `f
 `jmcManagedStatics=on`, `random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where
 main alone uses the subclass. So do not use the option for a program with such a subclass that you cannot instrument.
 
+JMC does not notice either case. With the option it warns of both at the start of every check and replay, whether the
+program has such a class or not.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
