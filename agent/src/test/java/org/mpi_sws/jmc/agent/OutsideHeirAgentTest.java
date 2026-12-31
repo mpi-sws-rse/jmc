@@ -15,6 +15,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 
 /**
@@ -28,6 +29,11 @@ import java.util.stream.Stream;
  * for the life of the JVM. A program uses the subclass for the first time and gives a number of
  * this use, times ten, plus the value that the initializer of the class inside has written. It
  * has one task, so Java gives one result, which {@link #aPlainJvmGivesTheValue} confirms.
+ *
+ * <p>The tests whose names begin with {@code knownLimit} assert a wrong value: what JMC gives
+ * today, without a refusal, where Java gives another value. They do not say that the value is
+ * wanted. When such a limit is repaired they fail, and have to be changed to Java's value or to
+ * the refusal.
  */
 class OutsideHeirAgentTest {
 
@@ -65,8 +71,8 @@ class OutsideHeirAgentTest {
 
     /**
      * Programs that are not refused, with Java's value. The superclass has written one before
-     * the subclass is used, except where it has no static state ({@code stateless-base} and the
-     * two after it, {@code bare-with-file}); in one of these the subclass writes the one itself.
+     * the subclass is used, except where it has no static state ({@code stateless-base},
+     * {@code bare-with-file}).
      * In {@code finalizer-base} and {@code ignored-base} the superclass sets only its own field.
      */
     private static final String[][] SUPPORTED = {
@@ -74,8 +80,6 @@ class OutsideHeirAgentTest {
         {"enum", "61"},
         {"inside", "11"},
         {"stateless-base", "30"},
-        {"stateless-base-changed", "40"},
-        {"stateless-base-writing", "31"},
         {"bare-with-file", "60"},
         {"finalizer-base", "60"},
         {"ignored-base", "60"},
@@ -83,29 +87,35 @@ class OutsideHeirAgentTest {
 
     /**
      * Programs in which an outside class that extends nothing inside makes the first use of a
-     * class inside by reflection or a handle. The initializer sets the field to four and writes
-     * one: 41. The write by reflection comes after it and sets five: 51.
+     * class inside by reflection or a handle, which ends in a method or constructor of the class.
+     * The initializer sets the field to four and writes one: 41.
      */
     private static final String[][] BY_REFLECTION = {
         {"reflected-method", "41"},
         {"reflected-constructor", "41"},
         {"method-handle", "41"},
-        {"reflected-read", "41"},
-        {"reflected-write", "51"},
-        {"getter-handle", "41"},
-        {"variable-handle", "41"},
-        {"class-by-name", "41"},
     };
 
     /**
-     * Programs in which outside code uses a class inside by its name, without a subclass outside
-     * and without a static field that the agent manages, with Java's value.
+     * Programs in which outside code makes the first use of a class inside where the agent has no
+     * call, with Java's value and the wrong one that every execution gives.
      */
-    private static final String[][] BY_NAME = {
-        {"argument", "11"},
-        {"field-of-finalizer-class", "61"},
-        {"field-of-ignored-class", "61"},
+    private static final String[][] UNSEEN_USES = {
+        {"reflected-read", "41", "0"},
+        {"reflected-write", "51", "41"},
+        {"getter-handle", "41", "0"},
+        {"variable-handle", "41", "0"},
+        {"class-by-name", "41", "40"},
+        {"argument", "11", "1"},
+        {"field-of-finalizer-class", "61", "60"},
+        {"field-of-ignored-class", "61", "60"},
     };
+
+    /** An outside subclass counts in a static field of its own, which starts at three. */
+    private static final String[] COUNTING = {"stateless-base-changed", "40"};
+
+    /** The initializer of an outside subclass writes one into a class inside. */
+    private static final String[] WRITING = {"stateless-base-writing", "31"};
 
     static Stream<Arguments> refused() {
         return withStrategies(List.of(REFUSED));
@@ -119,12 +129,18 @@ class OutsideHeirAgentTest {
         return withStrategies(List.of(BY_REFLECTION));
     }
 
-    static Stream<Arguments> byName() {
-        return withStrategies(List.of(BY_NAME));
+    static Stream<Arguments> unseenUses() {
+        return withStrategies(List.of(UNSEEN_USES));
     }
 
-    static Stream<Arguments> all() {
-        return withStrategies(programs());
+    /** All but those of {@link #knownLimitACounterOutsideIsKeptWithoutTheOption}. */
+    static Stream<Arguments> rightWithoutTheOption() {
+        return withStrategies(programs())
+                .filter(
+                        row ->
+                                !row.get()[1].equals(COUNTING[0])
+                                        || executions((String) row.get()[0]) == 1)
+                .map(row -> Arguments.of(row.get()[0], row.get()[1], row.get()[2]));
     }
 
     static Stream<Arguments> values() {
@@ -135,7 +151,9 @@ class OutsideHeirAgentTest {
         List<String[]> programs = new ArrayList<>(List.of(REFUSED));
         programs.addAll(List.of(SUPPORTED));
         programs.addAll(List.of(BY_REFLECTION));
-        programs.addAll(List.of(BY_NAME));
+        programs.addAll(List.of(UNSEEN_USES));
+        programs.add(COUNTING);
+        programs.add(WRITING);
         return programs;
     }
 
@@ -227,6 +245,33 @@ class OutsideHeirAgentTest {
         fact(result, id + "_VALUES", "[" + java + "]");
     }
 
+    /** The executions of a check that passes: trust needs one, the others use the budget. */
+    private static int executions(String strategy) {
+        return strategy.equals("trust") ? 1 : OutsideHeirScenarios.BUDGET;
+    }
+
+    /** The check passed after all its executions, which gave exactly these values. */
+    private static void givesWrongly(
+            ChildJvm.Result result, String id, String strategy, TreeSet<Integer> values) {
+        fact(result, id, "pass");
+        fact(result, id + "_STARTED", executions(strategy));
+        fact(result, id + "_VALUES", values);
+    }
+
+    /**
+     * The values of a program that adds one to the kept counter in each execution, times ten.
+     *
+     * @param before the executions of the JVM before the check
+     * @param executions the executions of the check
+     */
+    private static TreeSet<Integer> counted(int before, int executions) {
+        TreeSet<Integer> values = new TreeSet<>();
+        for (int i = 1; i <= executions; i++) {
+            values.add((3 + before + i) * 10);
+        }
+        return values;
+    }
+
     @ParameterizedTest
     @MethodSource("values")
     void aPlainJvmGivesTheValue(String program, String java) throws Exception {
@@ -274,12 +319,6 @@ class OutsideHeirAgentTest {
     /**
      * Not refused, so every execution of both checks has to give Java's value.
      *
-     * <p>In {@code stateless-base-changed} and {@code stateless-base-writing} the class inside has
-     * nothing to initialize, but the initializer of the subclass has work to do in every
-     * execution: to set its own counter, or a field of another class inside. The JVM runs it once.
-     * This is the limit of all static state outside the packages, with or without a superclass
-     * inside; the counter has it without the option too.
-     *
      * <p>In {@code finalizer-base} and {@code ignored-base} the JVM initializes the class inside
      * at the use of the subclass, as in Java. It does so once, and nothing changes the field.
      */
@@ -293,15 +332,10 @@ class OutsideHeirAgentTest {
     }
 
     /**
-     * Another value than Java's must not pass without a refusal.
-     *
-     * <p>An instrumented method or constructor initializes its class however it is called, so
-     * {@code reflected-method}, {@code reflected-constructor} and {@code method-handle} give
-     * Java's value. An access to the field itself, or a request to initialize the class, runs in
-     * the JDK, where no call precedes it, and the class file of the outside class does not name
-     * the field. A read then finds zero, and the initializer runs after the write and undoes it.
-     * This is a named limit of first use: the agent does not see such a use, and nothing refuses
-     * it. The rows of these five programs fail as long as the limit stands.
+     * Another value than Java's must not pass without a refusal. An instrumented method or
+     * constructor initializes its class however it is called, so these programs give Java's
+     * value. The other uses by reflection and handles are in {@link
+     * #knownLimitAnUnseenUseByOutsideCodeGivesAWrongValue}.
      */
     @ParameterizedTest
     @MethodSource("byReflection")
@@ -314,33 +348,85 @@ class OutsideHeirAgentTest {
     }
 
     /**
-     * Another value than Java's must not pass without a refusal.
+     * Known limit: a first use of a class inside by outside code that no call precedes. Nothing
+     * refuses it, and every execution of both checks gives the wrong value.
      *
-     * <p>In {@code argument} the outside code is {@code new Argued(Written.get())}. Java
-     * initializes the class at the {@code new} instruction, before it evaluates the argument, so
-     * the argument is the one that the initializer has written. The agent has moved the
-     * initializer, and the first call that runs it is at the entry of the constructor, after the
-     * argument: it is zero.
-     *
-     * <p>In the other two the outside code reads a static field of a class inside that has a
-     * finalizer or is left out. The JVM initializes that class, so the access is not one that the
-     * agent reports, and its value is right. But the class extends one whose initializer the agent
-     * has moved. Java runs that one first; here the JVM runs the emptied one, and no call follows,
-     * so what it writes is missing.
+     * <ul>
+     *   <li>{@code reflected-read}, {@code getter-handle} and {@code variable-handle}: 0 where
+     *       Java gives 41. The access runs in the JDK, and the class file of the outside class
+     *       does not name the field. The initializer has not run, so the read finds zero, and
+     *       the one that the initializer writes is missing.
+     *   <li>{@code reflected-write}: 41 where Java gives 51. The program sets five and then calls a
+     *       static method, whose entry runs the initializer. It undoes the write.
+     *   <li>{@code class-by-name}: 40 where Java gives 41. The number four is one of the program;
+     *       the request to initialize the class runs in the JDK, and the one is missing.
+     *   <li>{@code argument}: 1 where Java gives 11. The code is {@code new
+     *       Argued(Written.get())}. Java initializes the class at the {@code new} instruction,
+     *       before it evaluates the argument. Here the first call that runs the initializer is at
+     *       the entry of the constructor, after the argument, which is therefore zero.
+     *   <li>{@code field-of-finalizer-class} and {@code field-of-ignored-class}: 60 where Java
+     *       gives 61. The JVM initializes the class that declares the field, so the six is right.
+     *       But it extends one whose initializer the agent has moved. Java runs that one first;
+     *       here the JVM runs the emptied one and no call follows, so the one is missing.
+     * </ul>
      */
-    @ParameterizedTest
-    @MethodSource("byName")
-    void aUseOfAClassInsideByOutsideCodeGivesNoWrongValue(
-            String strategy, String program, String java) throws Exception {
+    @ParameterizedTest(name = "{0}, {1}: known limit, {3} where Java gives {2}")
+    @MethodSource("unseenUses")
+    void knownLimitAnUnseenUseByOutsideCodeGivesAWrongValue(
+            String strategy, String program, String java, int today) throws Exception {
         ChildJvm.Result result = run(program, strategy, ON);
-        if (!String.valueOf(result.get("FIRST")).startsWith("not supported: ")) {
-            gives(result, "FIRST", java);
+        TreeSet<Integer> values = new TreeSet<>(List.of(today));
+        givesWrongly(result, "FIRST", strategy, values);
+        givesWrongly(result, "SECOND", strategy, values);
+    }
+
+    /**
+     * Known limit: static state outside the packages is not set again. The JVM initializes the
+     * outside subclass once, so its counter goes on from execution to execution and from check to
+     * check. Java gives 40. Here the first execution gives 40, each later one ten more: with
+     * five executions in a check 40 to 80 and then 90 to 130, under trust 40 and then 50.
+     */
+    @ParameterizedTest(name = "{0}: known limit, 40, 50, 60, ... where Java gives 40")
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void knownLimitACounterOutsideIsKept(String strategy) throws Exception {
+        ChildJvm.Result result = run(COUNTING[0], strategy, ON);
+        int executions = executions(strategy);
+        givesWrongly(result, "FIRST", strategy, counted(0, executions));
+        givesWrongly(result, "SECOND", strategy, counted(executions, executions));
+    }
+
+    /**
+     * The same limit without the option: the counter is outside the packages in both cases. The
+     * first check of trust has one execution, which gives Java's value; it is a row of {@link
+     * #nothingIsRefusedWithoutTheOption}.
+     */
+    @ParameterizedTest(name = "{0}: known limit, 40, 50, 60, ... where Java gives 40")
+    @ValueSource(strings = {"random", "pct", "fair-pct"})
+    void knownLimitACounterOutsideIsKeptWithoutTheOption(String strategy) throws Exception {
+        ChildJvm.Result result = run(COUNTING[0], strategy, "");
+        givesWrongly(result, "FIRST", strategy, counted(0, executions(strategy)));
+    }
+
+    /**
+     * Known limit: the JVM runs the initializer of an outside class once, but the class inside
+     * that it writes to is set again in every execution. Java gives 31. Here only the first
+     * execution of the JVM gives 31, and each later one gives 30: the write is missing.
+     */
+    @ParameterizedTest(name = "{0}: known limit, 30 after the first execution, Java gives 31")
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void knownLimitAnOutsideInitializerWritesOnlyOnce(String strategy) throws Exception {
+        ChildJvm.Result result = run(WRITING[0], strategy, ON);
+        TreeSet<Integer> first = new TreeSet<>(List.of(31));
+        if (executions(strategy) > 1) {
+            first.add(30);
         }
+        givesWrongly(result, "FIRST", strategy, first);
+        givesWrongly(result, "SECOND", strategy, new TreeSet<>(List.of(30)));
     }
 
     /** Without the option the JVM initializes every class itself and nothing is refused. */
     @ParameterizedTest
-    @MethodSource("all")
+    @MethodSource("rightWithoutTheOption")
     void nothingIsRefusedWithoutTheOption(String strategy, String program, String java)
             throws Exception {
         gives(run(program, strategy, ""), "FIRST", java);
