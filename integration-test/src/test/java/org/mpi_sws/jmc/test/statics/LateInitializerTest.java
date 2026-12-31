@@ -589,6 +589,8 @@ class LateInitializerTest {
     @Test
     void aFailureInAnotherInitializerMakesTheClassWrong() throws Exception {
         assumeFalse(isManaged());
+        Switch.failsLater = false;
+        Switch.usesFailing = false;
         assertNull(check("random", () -> expect(UsesTheFailing.box.value)).getErrorMessage());
         check("random", () -> waitForEver(() -> FailsLater.box.value = 7));
         Switch.failsLater = true;
@@ -596,6 +598,47 @@ class LateInitializerTest {
         JmcCheckerException e = assertThrows(JmcCheckerException.class,
                 () -> check("random", () -> expect(FailsLater.box.value)));
         assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    }
+
+    static class FailsForAnother {
+        static Box box = make(0);
+
+        static {
+            if (Switch.failsLater) {
+                throw new IllegalStateException("for another");
+            }
+        }
+
+        static void doesNothing() {}
+    }
+
+    static class CatchesTheFailure {
+        static Box box = new Box(value());
+
+        static int value() {
+            try {
+                return Switch.usesFailing ? FailsForAnother.box.value : 1;
+            } catch (ExceptionInInitializerError e) {
+                return 1;
+            }
+        }
+    }
+
+    /** No static field is read, so only the call shows that the class cannot be used. */
+    @Test
+    void aFailureThatAnotherInitializerCatchesIsNotHidden() throws Exception {
+        assumeFalse(isManaged());
+        Switch.failsLater = false;
+        Switch.usesFailing = false;
+        assertNull(check("random", () -> expect(CatchesTheFailure.box.value)).getErrorMessage());
+        check("random", () -> waitForEver(() -> FailsForAnother.box.value = 7));
+        Switch.failsLater = true;
+        Switch.usesFailing = true;
+        JmcCheckerException e = assertThrows(JmcCheckerException.class,
+                () -> check("random", () -> FailsForAnother.doesNothing()));
+        assertTrue(e.getMessage().contains("FailsForAnother has failed when"), e.getMessage());
+        // A program that does not use the class is checked as usual.
+        assertNull(check("random", () -> expect(CatchesTheFailure.box.value)).getErrorMessage());
     }
 
     static class FailsAtItsFirstUse {

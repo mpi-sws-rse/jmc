@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -13,8 +14,10 @@ import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
 import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
+import org.mpi_sws.jmc.runtime.StaticInitOrder;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Clean-up code of a stopped task is the first to use a class, and the static initializer waits there for ever. The JVM
@@ -45,6 +48,20 @@ class LateInitializerNeverEndsTest {
             return reached;
         }
 
+        /** Waits a moment: the clean-up code runs beside the tasks of the execution. */
+        static synchronized boolean comesSoon() {
+            long end = System.nanoTime() + 1_000_000_000L;
+            while (!reached && System.nanoTime() < end) {
+                try {
+                    Gate.class.wait(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return reached;
+                }
+            }
+            return reached;
+        }
+
         static synchronized void open() {
             open = true;
             Gate.class.notifyAll();
@@ -59,9 +76,18 @@ class LateInitializerNeverEndsTest {
         }
     }
 
+    private long before;
+
+    /** Less than the time for which the check waits for a thread that still runs. */
+    @BeforeEach
+    void shortWait() {
+        before = StaticInitOrder.setLongestLateRunMillisForTest(1000);
+    }
+
     /** The threads that wait there must not disturb the next test in this JVM. */
     @AfterEach
     void open() {
+        StaticInitOrder.setLongestLateRunMillisForTest(before);
         Gate.open();
     }
 
@@ -76,6 +102,8 @@ class LateInitializerNeverEndsTest {
                 () -> new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("random").numIterations(20)
                         .seed(1L).reportPath("build/test-results/late-initializer").build())
                         .check(new JmcFunctionalTestTarget("never", () -> {
+                            // each step lets the other thread run: with this seed it is stopped before main goes on
+                            AtomicInteger steps = new AtomicInteger();
                             new Thread(() -> {
                                 try {
                                     JmcAssume.assume(false);
@@ -83,15 +111,14 @@ class LateInitializerNeverEndsTest {
                                     InTheSame.n++;
                                 }
                             }).start();
-                            for (int i = 0; i < 20 && !Gate.isReached(); i++) {
-                                Thread.yield();
+                            for (int i = 0; i < 20; i++) {
+                                steps.incrementAndGet();
                             }
-                            if (Gate.isReached()) {
+                            if (Gate.comesSoon()) {
                                 InTheSame.n++;
                             }
                         })));
         assertTrue(Gate.isReached(), "the initializer has not begun");
-        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
-        System.out.println("NEVER " + e.getMessage());
+        assertTrue(e.getMessage().contains("InTheSame does not end"), e.getMessage());
     }
 }
