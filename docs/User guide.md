@@ -723,10 +723,12 @@ a check on, values that Java never gives:
   although the program fails.
 
   In Java source code, write `static int count = 0;` instead. This does not help code that reads the field before its
-  initialiser has set it. The class then has a static initialiser, which `trust` can refuse if the class is first used
-  in the middle of a check; see "Programs that do not repeat an execution".
+  initialiser has set it. The class then has a static initialiser, so a check under
+  `trust` can be refused or hang if the class is first used in the middle of an execution; see "Programs that do not
+  repeat an execution".
 
-  This holds for every strategy, with these differences. `trust` can also end with "did not repeat an execution".
+  The field keeps its value under every strategy, with these differences. `trust` can also end with "did not repeat an
+  execution".
   `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an error that
   names the field if an earlier execution of the same check has written it. Neither `mp-state` nor `jmt` gives a
   message for a value that an earlier check has left. In a run without the agent no initialiser runs again, and
