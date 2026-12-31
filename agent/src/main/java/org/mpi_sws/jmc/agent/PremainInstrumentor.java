@@ -103,9 +103,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
     private static final int SUPERCLASS_DEPTH = 32;
 
     /**
-     * Records a refusal for a class outside the packages that has static state of its own,
-     * a static initializer or a static field without a constant value, and extends a class
-     * inside the packages that has such state too, directly or above other classes. The
+     * Records a refusal for a class outside the packages that extends a class inside the
+     * packages with static state, a static initializer or a static field without a constant
+     * value, directly or above other classes. The
      * class files of the superclasses are read through the loader; one inside the packages
      * that cannot be read is taken to have static state. The class is loaded as it is. A
      * class of the Java platform, of the test tools or of the agent is not looked at.
@@ -122,8 +122,7 @@ public class PremainInstrumentor implements ClassFileTransformer {
             // A class file that cannot be read is the business of the scan before this one.
             return;
         }
-        if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0
-                || !hasStaticState(reader)) {
+        if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0) {
             return;
         }
         String above = reader.getSuperName();
@@ -143,12 +142,12 @@ public class PremainInstrumentor implements ClassFileTransformer {
             }
             if (inside && (superclass == null || hasStaticState(superclass))) {
                 LOGGER.warn(
-                        "Class {} is outside the instrumented packages, has static state of"
-                                + " its own and extends class {}, which has static state;"
+                        "Class {} is outside the instrumented packages and extends class {},"
+                                + " which has static state;"
                                 + " every check of this JVM will end as not supported",
                         className,
                         dotted);
-                JmcRefusal.outsideSubclassHasStatics(className, dotted);
+                JmcRefusal.outsideSubclassOfStatics(className, dotted);
                 return;
             }
             if (superclass == null) {
