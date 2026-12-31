@@ -773,7 +773,13 @@ method of it or creates an object, if a method reference names the static method
 the check or in an earlier check of the same JVM. What the initialiser of the superclass writes is then missing, and no
 message says so. Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without
 `jmcManagedStatics=on`, `random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where
-main alone uses the subclass. So do not use the option for a program with such a subclass that you cannot instrument.
+main alone uses the subclass.
+
+Instrument such subclasses too: with the option, the same programs then got Java's values where the library calls a static
+method of the subclass or creates an object, and for the method reference. If a library class reads a static field of the
+subclass, that class has to be instrumented as well; until then the check ends with "not supported" and names it. `trust`
+refuses the program in which two threads are the first to use the subclass. Do not use the option for a program with such
+a subclass that you cannot instrument.
 
 JMC does not notice either case. With the option it warns of both at the start of every check and replay, whether the
 program has such a class or not.

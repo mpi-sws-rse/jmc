@@ -35,8 +35,8 @@ public final class OneCheck {
             "With jmcManagedStatics=on, a check can miss the static initialiser of an instrumented class, or run it too"
                     + " late, without another message: if a class that is not instrumented extends the class and has a"
                     + " static initialiser of its own, or if code that is not instrumented is the first to use the"
-                    + " class. The result of the check can then be wrong. Leave the option out for a program with such a"
-                    + " class. The user guide says more.";
+                    + " class. The result of the check can then be wrong. Instrument such classes too, or leave the"
+                    + " option out. The user guide says more.";
 
     /** How long the first check waits for an earlier one, in milliseconds; the default is 10 s. */
     private static final long WAIT_MILLIS =
