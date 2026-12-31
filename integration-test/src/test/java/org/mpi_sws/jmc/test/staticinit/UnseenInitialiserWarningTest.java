@@ -91,7 +91,7 @@ class UnseenInitialiserWarningTest {
         if (isManaged()) {
             String warning = rest.remove(0);
             assertTrue(warning.startsWith("With jmcManagedStatics=on, "), warning);
-            assertTrue(warning.contains("extends the class and has a static initialiser of its own"), warning);
+            assertTrue(warning.contains("extends it and has a static initialiser of its own"), warning);
         }
         assertEquals(Collections.nCopies(executions, "execution"), rest);
     }
