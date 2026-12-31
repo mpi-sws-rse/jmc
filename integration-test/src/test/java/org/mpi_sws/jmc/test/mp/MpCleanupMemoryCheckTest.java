@@ -104,6 +104,35 @@ public class MpCleanupMemoryCheckTest {
                 () -> program(() -> Shared.done = true, () -> assertTrue(Shared.done, "daemon not done")));
     }
 
+    /** A static flag that main reads before the daemon's {@code finally} block writes it. */
+    private static final class UsedFirst {
+        static boolean done = Boolean.parseBoolean("false");
+    }
+
+    /**
+     * A static field of a class that main has used before: main reads it inside {@code runMain}, the {@code finally}
+     * block of the daemon sets it, and main reads it again afterwards. The class was initialised by main, in the
+     * execution, so the value that the {@code finally} block wrote is what main would read: refused.
+     */
+    @RefusedAtFirstUse("UsedFirst")
+    @Test
+    @SuppressWarnings("checkstyle:MethodName")
+    public void staticFieldUsedByMainFirst_writtenByCleanup_isRefused() {
+        refused("cleanup-static-used-first", "MpCleanupMemoryCheckTest$UsedFirst.done", () -> {
+            MpProcess.runMain(() -> {
+                assertTrue(!UsedFirst.done, "not set at the start");
+                MpProcess.spawnDaemon(() -> {
+                    try {
+                        Channel.recv(CommunicationModel.P2P);
+                    } finally {
+                        UsedFirst.done = true;
+                    }
+                });
+            });
+            assertTrue(UsedFirst.done, "daemon not done");
+        });
+    }
+
     /** The daemon sets the flag after its receive, not in a {@code finally} block: main's assertion fails. */
     @Test
     @SuppressWarnings("checkstyle:MethodName")
