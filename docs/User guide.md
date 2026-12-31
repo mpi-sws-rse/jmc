@@ -257,8 +257,8 @@ check finds no failure, the log says "completed, assuming ..." with the assumpti
 
 - numbers from `ThreadLocalRandom`: each thread or pool task gets one fixed sequence;
 - `UUID.randomUUID()` under a strategy that repeats executions: the values of random UUIDs do not matter;
-- under such a strategy, random numbers without a seed in a static initializer that an earlier test in the JVM has run:
-  the program does not use them;
+- under such a strategy, random numbers without a seed in a static initializer that code before the check has run, also
+  if the program does not use the class: it does not use the numbers;
 - under `jmt`, lookups and `putIfAbsent` of a `ConcurrentHashMap` after the program has made a thread: each call is one
   action in the order Java gives the volatile accesses and the locks.
 

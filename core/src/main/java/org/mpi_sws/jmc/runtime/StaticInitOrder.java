@@ -445,7 +445,7 @@ public final class StaticInitOrder {
         try {
             noteFailure(type, thrown);
         } finally {
-            end(type);
+            ended(type);
         }
     }
 
@@ -932,10 +932,11 @@ public final class StaticInitOrder {
         if (again == null || !accessesSeen) {
             return false;
         }
+        Frame inner = RUNNING.get().peek();
         String assumption =
                 "the program does not use the random numbers that the static initializer of class "
-                        + again.getName()
-                        + " makes (an earlier test in the JVM has used the class)";
+                        + (inner == null ? again : inner.type).getName()
+                        + " makes (code before this check has initialized classes)";
         CheckAssumptions.note(assumption);
         // For a check whose executions run in other JVMs, which hand on the limits only.
         CheckLimits.note("The result assumes that " + assumption + ".");

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.util.List;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -15,10 +16,11 @@ import org.mpi_sws.jmc.checker.JmcModelChecker;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
+import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 
 /**
  * Random numbers in a static initializer that an earlier test or check in the JVM has run: a check of a program that
- * does not use them is not refused. In a class of its own, because every later check in the JVM states an assumption.
+ * does not use them is not refused, and its result states the assumption.
  */
 class RandomNumbersOfEarlierTestsTest {
 
@@ -35,6 +37,27 @@ class RandomNumbersOfEarlierTestsTest {
                                 .reportPath("build/test-results/random-numbers")
                                 .build())
                 .check(new JmcFunctionalTestTarget("numbers", program::run));
+    }
+
+    /** The initializers of these classes would run again in each later check of the JVM, whose result would say so. */
+    @AfterAll
+    static void forgetTheClasses() throws ClassNotFoundException {
+        for (String name :
+                List.of(
+                        "Source",
+                        "Reader",
+                        "Giver",
+                        "Registry",
+                        "UsedInACheck",
+                        "FirstByTrust",
+                        "FirstByMust",
+                        "FirstByState")) {
+            JmcRuntimeUtils.forgetStaticInitializedClassForTest(
+                    Class.forName(
+                            RandomNumberPrograms.class.getName() + "$" + name,
+                            false,
+                            RandomNumberPrograms.class.getClassLoader()));
+        }
     }
 
     // No constant: a static initializer of this class would be refused with managed statics.

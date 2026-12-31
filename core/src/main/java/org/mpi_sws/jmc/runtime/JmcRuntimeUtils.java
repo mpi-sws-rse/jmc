@@ -1012,6 +1012,19 @@ public class JmcRuntimeUtils {
     }
 
     /**
+     * Forgets a registered class: its initializer is not run again. For tests that must not change the results of
+     * later checks in the JVM.
+     *
+     * @param clazz the class
+     */
+    public static void forgetStaticInitializedClassForTest(Class<?> clazz) {
+        synchronized (staticInitializedClassesList) {
+            staticInitializedClasses.remove(clazz.getName());
+            staticInitializedClassesList.remove(clazz);
+        }
+    }
+
+    /**
      * Rewrites a compiled-class URL to point at the corresponding instrumented class location.
      *
      * <p>Maps {@code build/classes/java/{main,test}/} paths to {@code build/generated/instrumented/}.
