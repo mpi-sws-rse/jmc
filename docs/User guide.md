@@ -576,11 +576,11 @@ initialiser inside the packages uses a class that JMC initialises in every execu
 
 If two threads are the first to use an enum, or a class outside the instrumented packages, `trust` can run only the
 execution in which one of them initialises it, and end as completed. This holds with and without the option, and also
-if the initialiser has no steps; with the option, an enum whose initialiser has steps is refused. It changes the
-result only if what the initialiser computes depends on the thread that runs it or on what other threads have done
-before; an enum with plain constants is not concerned. If the initialiser starts a thread, `random` and `pct` can hang
-too. If the class is loaded before the check, neither happens, but the check then says nothing about which thread
-initialises it.
+if the initialiser has no steps; with the option, `trust` refuses an enum inside the instrumented packages whose
+initialiser has steps. It changes the result only if what the initialiser computes depends on the thread that runs it
+or on what other threads have done before; an enum with plain constants is not concerned. If the initialiser of a class
+outside the packages starts a thread, `random` and `pct` can hang too. If the class is loaded before the check, neither
+happens, but the check then says nothing about which thread initialises it.
 
 Two more uses of static initialisers end a check with "not supported":
 
@@ -689,13 +689,17 @@ This section does not cover a thread of the test that runs instrumented code whi
 
 **Static fields.** Every execution runs the static initializers again, but without `jmcManagedStatics` it does not
 first set the fields back to their default values (see "Wrong values without a message" below). So what a set-up
-before the check leaves in a static field is gone, and an object that it got from one is no longer the object in the
-field. In a class without a static initialiser it stays, and the check does not say so. The check ends with "not
-supported" and names the field if it reads a static field that
+before the check leaves in a static field does not carry over reliably: an initialiser that sets the field again
+overwrites it, and an object that the set-up got from the field is then no longer the one in the field. If the class
+has a static initialiser, or with `jmcManagedStatics=on`, the check ends with "not supported" and names the field if it
+reads a static field that
 
 - instrumented code outside a check has written, for example `Config.limit = 3` in a set-up, or
 - such code has read, if the object can change: `Registry.LISTENERS.add(...)`, a static lock, atomic or array, or the
   state of a Kotlin or Scala `object`; then also every other static field of that class whose object can change.
+
+Without the option, in a class that has no static initialiser, the value of the set-up stays in the field, and the
+check does not say so.
 
 Move such a set-up into the check. An assertion after an earlier check counts like a set-up for the next one. A field
 passes if its object cannot change (a string, a number, an enum constant, an object with only such final fields, an
@@ -714,13 +718,19 @@ a check on, values that Java never gives:
 - A static field that has no value in its declaration, as `static int count;`, keeps the value of the execution
   before, whether or not its class has a static initialiser, and so does one that a static initialiser changes without
   setting it first, as in `static { count++; }`. Code that reads a static field before the initialiser has set it gets
-  the last value and not the default. A later check in the same JVM starts from the last value too, for example the
-  next `@JmcCheck` method of the test class. A check can so report a failure that Java excludes, or end as completed
-  although the program fails. In Java, write `static int count = 0;` instead; this does not help code that reads the
-  field before its initialiser has set it. Under every strategy except `jmt`; `mp-state` refuses a write to such a
-  field if the class has no static initialiser, but reads what an earlier check has left without a message. `jmt` ends
-  with an error that names the field, but a value that an earlier check has left is taken without a message under
-  `jmt` too.
+  the last value and not the default. A later check in the same JVM, for example the next `@JmcCheck` method of the
+  test class, starts from the last value too. So a check can report a failure that Java excludes, or end as completed
+  although the program fails.
+
+  In Java source code, write `static int count = 0;` instead. This does not help code that reads the field before its
+  initialiser has set it. The class then has a static initialiser, which `trust` can refuse if the class is first used
+  in the middle of a check; see "Programs that do not repeat an execution".
+
+  This holds for every strategy, with these differences. `trust` can also end with "did not repeat an execution".
+  `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an error that
+  names the field if an earlier execution of the same check has written it. Neither `mp-state` nor `jmt` gives a
+  message for a value that an earlier check has left. In a run without the agent no initialiser runs again, and
+  writing `= 0` does not help.
 - The static initialiser of an enum writes a static field of another class, as in
   `enum Mode { A; static { Outer.x = 20; } }`. The initialiser of the enum runs once in the JVM, that of `Outer` in
   every execution, so later executions lack the write of the enum. Under `random`, `pct` and `trust`.
