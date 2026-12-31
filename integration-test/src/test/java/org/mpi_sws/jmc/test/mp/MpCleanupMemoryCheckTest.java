@@ -68,11 +68,8 @@ public class MpCleanupMemoryCheckTest {
                 + " ended it"), why);
     }
 
-    /**
-     * The check fails with main's own assertion, as the program does: main is the first task of the program to use the
-     * class, so it runs the initialiser.
-     */
-    private static void mainFails(String name, String message, Runnable program) {
+    /** The check fails with this text: that of main's own assertion, where the program fails too, or of a refusal. */
+    private static void failsWith(String name, String message, Runnable program) {
         JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(name, program));
         assertTrue(String.valueOf(e.getMessage()).contains(message), e.getMessage());
     }
@@ -103,7 +100,7 @@ public class MpCleanupMemoryCheckTest {
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void staticField_writtenByCleanup_mainFails() {
-        mainFails("cleanup-static-field", "daemon not done",
+        failsWith("cleanup-static-field", "daemon not done",
                 () -> program(() -> Shared.done = true, () -> assertTrue(Shared.done, "daemon not done")));
     }
 
@@ -201,7 +198,7 @@ public class MpCleanupMemoryCheckTest {
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void inheritedStaticField_writtenByCleanup_mainFails() {
-        mainFails("cleanup-inherited-static", "daemon not done",
+        failsWith("cleanup-inherited-static", "daemon not done",
                 () -> program(() -> SubShared.done = true, () -> assertTrue(SharedBase.done, "daemon not done")));
     }
 
@@ -286,7 +283,7 @@ public class MpCleanupMemoryCheckTest {
     @SuppressWarnings("checkstyle:MethodName")
     public void otherClassSetByInitialiser_isRefused() {
         String nested = MpCleanupMemoryCheckTest.class.getName() + "$";
-        mainFails("cleanup-initialiser-sets-other", "not supported: the static initializer of class " + nested
+        failsWith("cleanup-initialiser-sets-other", "not supported: the static initializer of class " + nested
                 + "Marker, which only clean-up code of a stopped thread has used, has written a static field of class "
                 + nested + "Marks", () -> program(
                 () -> assertEquals(1, Marker.marked), () -> assertTrue(Marks.done, "daemon not done")));
@@ -345,7 +342,7 @@ public class MpCleanupMemoryCheckTest {
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialValueCopiedFromCleanupWrite_mainFails() {
-        mainFails("cleanup-initialiser-copies", "daemon not done", () -> program(() -> {
+        failsWith("cleanup-initialiser-copies", "daemon not done", () -> program(() -> {
             Source.done = true;
             assertTrue(Copy.seen, "copied");
         }, () -> assertTrue(Copy.seen, "daemon not done")));
@@ -386,7 +383,7 @@ public class MpCleanupMemoryCheckTest {
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialiserRecordingItsThread_mainFails() {
-        mainFails("cleanup-initialiser-thread", "initialised by main", () -> program(
+        failsWith("cleanup-initialiser-thread", "initialised by main", () -> program(
                 () -> assertTrue(Created.creator == Thread.currentThread(), "initialised here"),
                 () -> assertTrue(Created.creator != Thread.currentThread(), "initialised by main")));
     }
@@ -409,7 +406,7 @@ public class MpCleanupMemoryCheckTest {
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void initialiserCopyingTooEarly_mainFails() {
-        mainFails("cleanup-initialiser-copies-early", "copied after main has set the flag", () -> program(
+        failsWith("cleanup-initialiser-copies-early", "copied after main has set the flag", () -> program(
                 () -> assertTrue(!EarlyCopy.seen, "not set yet"), () -> {
                     Later.done = true;
                     assertTrue(!EarlyCopy.seen, "copied after main has set the flag");
