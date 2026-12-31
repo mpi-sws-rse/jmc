@@ -734,8 +734,8 @@ a check on, values that Java never gives:
   lost, and the test can pass although an execution set `violated`. JMC usually gives no message. A counter that you
   keep over all executions on purpose belongs in a class with `@JmcIgnoreInstrumentation`.
 
-  The field keeps its value under every strategy, with these differences. `trust` can also end with "did not repeat
-  an execution". `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an
+  A field without a value of its own keeps the last one under every strategy, with these differences. `trust` can also
+  end with "did not repeat an execution". `mp-state` refuses a write to such a field if the class has no static initialiser. `jmt` ends with an
   error that names the field if an earlier execution of the same check has written it. Neither `mp-state` nor `jmt`
   gives a message for a value that an earlier check has left. In a run without the agent no initialiser runs again,
   and writing `= 0` does not help.
