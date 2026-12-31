@@ -515,10 +515,10 @@ Config.size = 5;            // a write of a static field
 int x = Table.first;        // the first use of Table, which has a static initialiser
 ```
 
-Such a first use can also make the check hang, without a message: `trust` can give the turn to another thread while one
-thread is inside the static initialiser of a class. If that other thread uses the same class, it waits in the JVM for
-the initialiser, where JMC does not see it, and the check never ends. With the option `jmcManagedStatics=on`, described
-below, the check ends with "not supported" instead.
+Such a first use can also make the check hang, without a message: `trust` can give the turn to another thread while
+one thread is inside the static initialiser of a class. If that other thread uses the same class, it waits in the JVM
+for the initialiser, where JMC does not see it, and the check never ends. With the option `jmcManagedStatics=on`,
+described below, the check ends with "not supported" instead, except for a class outside the instrumented packages.
 
 There are two remedies:
 
@@ -559,8 +559,9 @@ a class while the others wait. On 11 January 2027, `jmt` with the same option is
 every execution, in the thread that first uses the class, if no other started thread is unfinished at that point;
 otherwise the check ends with "not supported". Neither covers the initialiser of an enum, of an interface or of a
 class that is not instrumented. If it has steps inside the check, `jmt` ends with "not supported". So does `trust`
-with `jmcManagedStatics=on`; without the option it can hang or end with "did not repeat an execution". Under `random`
-and `pct` without the option, only the execution that uses the class first has these steps.
+with `jmcManagedStatics=on`, except for a class outside the instrumented packages; for such a class, and without the
+option, it can hang or end with "did not repeat an execution". Under `random` and `pct` without the option, only the
+execution that uses the class first has these steps.
 
 Two more uses of static initialisers end a check with "not supported":
 
