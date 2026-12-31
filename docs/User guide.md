@@ -761,28 +761,32 @@ inside an initialiser that the JVM runs once, so the JVM takes that enum or clas
 JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with
 "not supported".
 
-One case gives a wrong value with `jmcManagedStatics=on` only: code that JMC does not instrument is the first to use an
-instrumented class, for example through a static method of a subclass that is not instrumented, or in an argument that the
-constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of the program that
-JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen under `random`,
-`pct` and, for the static method, `trust`; `trust` has refused the second program. Instrument such subclasses too.
+Two cases give a wrong value with `jmcManagedStatics=on` only. In the first, code that JMC does not instrument is the
+first to use an instrumented class, for example through a static method of a subclass that is not instrumented, or in an
+argument that the constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of
+the program that JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen
+under `random`, `pct`, `fair-pct` and `trust`; `trust` refuses some of these programs. Instrument such subclasses too.
 
-If such a subclass also has a static initialiser of its own, the initialiser of the instrumented superclass can be missing
-in the whole check. This happens if code that is not instrumented reads a static field of the subclass, calls a static
-method of it or creates an object, if a method reference names the static method, and if the subclass has been used before
-the check or in an earlier check of the same JVM. What the initialiser of the superclass writes is then missing, and no
-message says so. Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without
-`jmcManagedStatics=on`, `random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where
-main alone uses the subclass.
+In the second, the subclass that is not instrumented also has a static initialiser of its own; a static field with a
+computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole check, and
+what it writes too. Each of these is enough:
 
-Instrument such subclasses too: with the option, the same programs then got Java's values where the library calls a static
-method of the subclass or creates an object, and for the method reference. If a library class reads a static field of the
-subclass, that class has to be instrumented as well; until then the check ends with "not supported" and names it. `trust`
-refuses the program in which two threads are the first to use the subclass. Do not use the option for a program with such
-a subclass that you cannot instrument.
+- code that is not instrumented reads a static field of the subclass, calls a static method of it or creates an object;
+- a method reference in instrumented code names a static method of the subclass;
+- the subclass was used before the check, or in an earlier check of the same JVM.
 
-JMC does not notice either case. With the option it warns of both at the start of every check and replay, whether the
-program has such a class or not.
+Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without `jmcManagedStatics=on`,
+`random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where main alone uses the
+subclass. With two threads that are the first to use it, `trust` without the option did not end, or ended as not completed.
+
+Instrument such subclasses too. With the option, programs of the same kind then got Java's values where the library calls
+a static method of the subclass or creates an object, and for the method reference; `trust` refused the program with two
+threads that are the first to use the subclass. If a library class reads a static field of the subclass, the check ends
+with "not supported"; the message names the library class and asks to instrument it as well. Do not use the option for a
+program with such a subclass that you cannot instrument.
+
+JMC does not reliably notice these two cases. With the option it warns of both at the start of every check and replay,
+whether the program has such a class or not.
 
 ## Visualizing the execution graphs
 

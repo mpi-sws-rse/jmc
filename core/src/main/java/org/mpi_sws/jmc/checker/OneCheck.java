@@ -33,10 +33,10 @@ public final class OneCheck {
     /** What a check with managed static initialisation does not see. */
     private static final String UNSEEN_INITIALISER =
             "With jmcManagedStatics=on, a check can miss the static initialiser of an instrumented class, or run it too"
-                    + " late, without another message: if a class that is not instrumented extends the class and has a"
-                    + " static initialiser of its own, or if code that is not instrumented is the first to use the"
-                    + " class. The result of the check can then be wrong. Instrument such classes too, or leave the"
-                    + " option out. The user guide says more.";
+                    + " late, and give a wrong result without a further message: if a class that is not instrumented"
+                    + " extends it and has a static initialiser of its own (a static field with a computed value is"
+                    + " enough), or if code that is not instrumented is the first to use it. Instrument that subclass"
+                    + " or that code too, or leave the option out. The user guide says more.";
 
     /** How long the first check waits for an earlier one, in milliseconds; the default is 10 s. */
     private static final long WAIT_MILLIS =
@@ -175,10 +175,10 @@ public final class OneCheck {
      */
     static void beginLimits() {
         CheckLimits.begin();
+        WAITING.forEach(OneCheck::noteAttempt);
         if ("on".equals(System.getProperty(JmcClassMetadata.MANAGED_STATICS_PROPERTY))) {
             LOGGER.warn(UNSEEN_INITIALISER);
         }
-        WAITING.forEach(OneCheck::noteAttempt);
     }
 
     private static JmcCheckerException refusal() {

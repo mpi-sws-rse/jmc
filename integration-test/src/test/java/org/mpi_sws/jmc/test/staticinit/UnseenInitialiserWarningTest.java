@@ -135,30 +135,25 @@ class UnseenInitialiserWarningTest {
         assertEquals(List.of(), report[0].getLimits());
     }
 
+    /** The replay of a failed assertion ends without an exception. */
     @Test
     void aReplayWarnsOnce() throws Exception {
-        List<String> steps = new ArrayList<>();
-        JmcFunctionalTestTarget fails =
-                new JmcFunctionalTestTarget(
-                        "warning",
-                        () -> {
-                            steps.add("execution");
-                            throw new AssertionError("on purpose");
-                        });
         assertSteps(
-                withExecutions(
-                        steps, () -> assertThrows(JmcCheckerException.class, () -> checker("random").check(fails))),
+                stepsOf(
+                        capture ->
+                                assertThrows(
+                                        JmcCheckerException.class,
+                                        () -> checker("random").check(failsAfterNoting(capture)))),
                 1);
-        assertSteps(
-                withExecutions(
-                        steps, () -> assertThrows(JmcCheckerException.class, () -> checker("random").replay(fails))),
-                1);
+        assertSteps(stepsOf(capture -> checker("random").replay(failsAfterNoting(capture))), 1);
     }
 
-    private static List<String> withExecutions(List<String> executions, Runnable run) throws Exception {
-        executions.clear();
-        List<String> steps = stepsOf(capture -> run.run());
-        steps.addAll(executions);
-        return steps;
+    private static JmcFunctionalTestTarget failsAfterNoting(Capture capture) {
+        return new JmcFunctionalTestTarget(
+                "warning",
+                () -> {
+                    capture.steps.add("execution");
+                    throw new AssertionError("on purpose");
+                });
     }
 }
