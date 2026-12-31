@@ -291,6 +291,10 @@ Both answers hold only under premises.
 - **One cutoff run in a JVM.** A second one is refused, also after the first has ended, and so is one after another
   check. If two threads start one at once, only one runs, and it can answer UNKNOWN because of the other's attempt.
   Start each in a JVM of its own.
+- **Start a new JVM after each build.** `ObligationRunner` reads the class files of the program to see what its code can
+  call, but it runs the classes that the JVM has loaded. If a class file is replaced after its class was loaded, for
+  example by a build, the two can differ. JMC does not always notice this, and "PROVED" can then be wrong for the code
+  that ran. A cutoff run does not scan class files.
 
 ## Threads that JMC does not control
 
