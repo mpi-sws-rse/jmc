@@ -777,6 +777,16 @@ static method or a constructor by reflection, or a static method by a method han
 Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and a field read through a
 method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented code without the option.
 
+Two more uses in code that is not instrumented give a wrong value with the option, without a subclass:
+
+- `new Base(argument)`, if the argument reads what the initialiser of `Base` writes: Java initialises `Base` before it
+  computes the argument, JMC only after it;
+- a read of a static field of an instrumented class that has a finalizer or is marked `@JmcIgnoreInstrumentation`, and
+  that extends a class with a static initialiser: what the initialiser of the upper class writes is missing.
+
+Seen in every check of small programs under the four strategies. Java's values came with `jmcManagedStatics=off`, and
+also with the option when the code that makes the use was instrumented too.
+
 In the second, the subclass that is not instrumented also has a static initialiser of its own; a static field with a
 computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole check, and
 what it writes too. Each of these is enough:
