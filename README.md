@@ -556,7 +556,7 @@ When using the agent directly (without the plugin):
 
 ### Static initialisers
 
-With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. So its static fields keep no values from an earlier execution, except those of an enum or of a class with a finalizer. `random` and `pct` then accept classes whose initialisers need each other, if none of them is an enum, an interface or a class with a finalizer and no other thread uses them meanwhile. The released agent 0.3.0 does not have this option and ignores it without a message. The main costs:
+With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. So its static fields keep no values from an earlier execution, except those of an enum or of a class with a finalizer. `random` and `pct` then accept classes whose initialisers need each other, if none of them is an enum, an interface or a class with a finalizer and no other thread uses them meanwhile. The released agent 0.3.0 does not have this option and ignores it without a message. The setting `managedStatics` has been tried in Groovy build files with Gradle 8.4, but not yet in a Kotlin build file or with Gradle 9. The main costs:
 
 - Only `random`, `pct`, `fair-pct` and `trust` support this: under another strategy, a check ends with "not supported" at the first use of a class that has to be initialised in this way.
 - `trust` also refuses a class with a static initialiser that is first used after a thread was started, if two threads use it.
