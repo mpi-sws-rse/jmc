@@ -430,6 +430,7 @@ public final class JmcOutsideUseScan {
                 JmcRefusal.outsideClassUsesStatic(name, null);
             }
         }
+        checkSuperclasses(classFile, loader, name, inScope);
         String field;
         try {
             field = find(classFile, loader, inScope, name);
@@ -441,6 +442,92 @@ public final class JmcOutsideUseScan {
         if (field != null) {
             record(name, field, loader);
         }
+    }
+
+    /** How many superclasses outside the packages are followed up to one inside them. */
+    private static final int SUPERCLASS_DEPTH = 32;
+
+    /**
+     * Records a refusal for a class outside the packages that extends a class inside the
+     * packages with static state, a static initializer or a static field without a constant
+     * value, directly or above other classes. The
+     * class files of the superclasses are read through the loader; one inside the packages
+     * that cannot be read is taken to have static state. The class is loaded as it is. A
+     * class of the Java platform, of the test tools or of the agent is not looked at.
+     */
+    private static void checkSuperclasses(
+            byte[] classFile, ClassLoader loader, String className, Predicate<String> inScope) {
+        if (JmcMatcher.isNeverChanged(className)) {
+            return;
+        }
+        ClassReader reader;
+        try {
+            reader = new ClassReader(classFile);
+        } catch (RuntimeException e) {
+            // A class file that cannot be read is the business of the scan before this one.
+            return;
+        }
+        if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0) {
+            return;
+        }
+        String above = reader.getSuperName();
+        for (int depth = 0; above != null && depth < SUPERCLASS_DEPTH; depth++) {
+            String dotted = above.replace('/', '.');
+            if (JmcMatcher.isNeverChanged(dotted)) {
+                return;
+            }
+            boolean inside = inScope.test(dotted);
+            ClassReader superclass = null;
+            if (loader != null) {
+                try (InputStream in = loader.getResourceAsStream(above + ".class")) {
+                    superclass = in == null ? null : new ClassReader(in);
+                } catch (IOException | RuntimeException e) {
+                    superclass = null;
+                }
+            }
+            if (inside && (superclass == null || hasStaticState(superclass))) {
+                LOGGER.warn(
+                        "Class {} is outside the instrumented packages and extends class {},"
+                                + " which has static state;"
+                                + " every check of this JVM will end as not supported",
+                        className,
+                        dotted);
+                JmcRefusal.outsideSubclassOfStatics(className, dotted);
+                return;
+            }
+            if (superclass == null) {
+                return;
+            }
+            above = superclass.getSuperName();
+        }
+    }
+
+    /** Whether a class declares a static initializer or a static field without a constant. */
+    private static boolean hasStaticState(ClassReader reader) {
+        boolean[] found = new boolean[1];
+        reader.accept(
+                new ClassVisitor(Opcodes.ASM9) {
+                    @Override
+                    public FieldVisitor visitField(
+                            int access, String name, String desc, String sig, Object value) {
+                        if ((access & Opcodes.ACC_STATIC) != 0
+                                && !((access & Opcodes.ACC_FINAL) != 0 && value != null)) {
+                            found[0] = true;
+                        }
+                        return null;
+                    }
+
+                    @Override
+                    public MethodVisitor visitMethod(
+                            int access, String name, String desc, String sig, String[] thrown) {
+                        if (name.equals("<clinit>")) {
+                            found[0] = true;
+                        }
+                        return null;
+                    }
+                },
+                ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        return found[0];
     }
 
     /** Records the use of a field, given as the name of its class, a dot and its name. */
