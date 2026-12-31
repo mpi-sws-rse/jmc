@@ -10,9 +10,11 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 import org.mpi_sws.jmc.runtime.JmcClassMetadata;
 import org.mpi_sws.jmc.runtime.JmcRefusal;
+import org.mpi_sws.jmcagentfixtures.heirs.HeirPrograms;
 import org.mpi_sws.jmcagentfixtures.outside.Programs;
 import org.mpi_sws.jmcoutside.LambdaMaker;
 import org.mpi_sws.jmcoutside.PluginLoader;
+import org.mpi_sws.jmcoutside.heirs.HeirUser;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.Opcodes;
 
@@ -122,6 +124,12 @@ public final class OutsideUseScenarios {
                     break;
                 case "loader-loads-helper":
                     loaderLoads(OutsideUseAgentTest.HELPER, false);
+                    break;
+                case "loader-loads-heir":
+                    // The class inside is shown to the agent here, the subclass never is.
+                    Class.forName(OutsideUseAgentTest.HEIRS_BASE, false, parent());
+                    loaderLoads(OutsideUseAgentTest.HEIR, false);
+                    check("SECOND", OutsideUseScenarios::heirIsInitialized);
                     break;
                 case "loader-loads-own-helper":
                     duringATransformation(loadsOwn(), false);
@@ -486,6 +494,13 @@ public final class OutsideUseScenarios {
     private static void duringATransformation(Runnable code, boolean before) throws Exception {
         HandStatics.Builder merging = merging();
         checkMerging(merging.binary(), new LoadingLoader(merging, code), before);
+    }
+
+    /** Correct: the superclass writes one, the subclass reads it; library code calls it first. */
+    private static void heirIsInitialized() {
+        if (HeirPrograms.after(HeirUser::callMethod) != 11) {
+            throw new AssertionError("wrong value");
+        }
     }
 
     /** The loader of the classes on the class path. */
