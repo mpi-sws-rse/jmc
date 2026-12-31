@@ -99,7 +99,7 @@ class LateInitializerNeverEndsTest {
     void aUseIsRefused() {
         assumeFalse("on".equals(System.getProperty("jmc.managedStatics")));
         JmcCheckerException e = assertThrows(JmcCheckerException.class,
-                () -> new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("random").numIterations(20)
+                () -> new JmcModelChecker(new JmcCheckerConfiguration.Builder().strategyType("pestor").numIterations(20)
                         .seed(1L).reportPath("build/test-results/late-initializer").build())
                         .check(new JmcFunctionalTestTarget("never", () -> {
                             // each step lets the other thread run: with this seed it is stopped before main goes on

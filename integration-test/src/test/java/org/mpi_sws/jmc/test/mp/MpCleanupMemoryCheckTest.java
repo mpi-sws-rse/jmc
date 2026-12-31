@@ -20,7 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * The {@code mp-state} strategy, selected by its name, on programs that the agent instruments: a daemon waits for
  * ever, main's final request ends it, and the {@code finally} block that runs then writes memory. Main reads that
  * memory after {@code MpProcess.runMain}. The value is one that no execution of the program produces, so the check
- * must fail; if it passed, main's assertion, which fails in the program, would go unseen.
+ * must fail; if it passed, main's assertion, which fails in the program, would go unseen. A class that only the {@code
+ * finally} block has used is initialised again when main first uses it, so main reads there what the program reads.
  *
  * <p>The accesses are those the agent reports: a field of an object that both tasks have captured, an inherited field,
  * and a static field. Accesses to array elements are reported only with the agent's option {@code readValues}, which
@@ -67,6 +68,15 @@ public class MpCleanupMemoryCheckTest {
                 + " ended it"), why);
     }
 
+    /**
+     * The check fails with main's own assertion, as the program does: main is the first task of the program to use the
+     * class, so it runs the initialiser.
+     */
+    private static void mainFails(String name, String message, Runnable program) {
+        JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(name, program));
+        assertTrue(String.valueOf(e.getMessage()).contains(message), e.getMessage());
+    }
+
     /** A field of an object that the daemon and main have captured. */
     @Test
     @SuppressWarnings("checkstyle:MethodName")
@@ -88,12 +98,12 @@ public class MpCleanupMemoryCheckTest {
         });
     }
 
-    /** A static field. */
+    /** A static field of a class that main uses only after the {@code finally} block: main's assertion fails. */
     @RefusedAtFirstUse("Shared")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void staticField_writtenByCleanup_isRefused() {
-        refused("cleanup-static-field", "MpCleanupMemoryCheckTest$Shared.done",
+    public void staticField_writtenByCleanup_mainFails() {
+        mainFails("cleanup-static-field", "daemon not done",
                 () -> program(() -> Shared.done = true, () -> assertTrue(Shared.done, "daemon not done")));
     }
 
@@ -186,12 +196,12 @@ public class MpCleanupMemoryCheckTest {
         static boolean done = Boolean.parseBoolean("false");
     }
 
-    /** The {@code finally} block sets a static field through a subclass. */
+    /** The {@code finally} block sets a static field through a subclass: main's assertion fails. */
     @RefusedAtFirstUse("SharedBase")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void inheritedStaticField_writtenByCleanup_isRefused() {
-        refused("cleanup-inherited-static", "MpCleanupMemoryCheckTest$SharedBase.done",
+    public void inheritedStaticField_writtenByCleanup_mainFails() {
+        mainFails("cleanup-inherited-static", "daemon not done",
                 () -> program(() -> SubShared.done = true, () -> assertTrue(SharedBase.done, "daemon not done")));
     }
 
@@ -275,7 +285,10 @@ public class MpCleanupMemoryCheckTest {
     @Test
     @SuppressWarnings("checkstyle:MethodName")
     public void otherClassSetByInitialiser_isRefused() {
-        refused("cleanup-initialiser-sets-other", "MpCleanupMemoryCheckTest$Marks.done", () -> program(
+        String nested = MpCleanupMemoryCheckTest.class.getName() + "$";
+        mainFails("cleanup-initialiser-sets-other", "not supported: the static initializer of class " + nested
+                + "Marker, which only clean-up code of a stopped thread has used, has written a static field of class "
+                + nested + "Marks", () -> program(
                 () -> assertEquals(1, Marker.marked), () -> assertTrue(Marks.done, "daemon not done")));
     }
 
@@ -326,13 +339,13 @@ public class MpCleanupMemoryCheckTest {
 
     /**
      * The {@code finally} block sets a flag and then uses a class whose initialiser copies it. In the program main runs
-     * the initialiser, which copies false, and main's assertion fails: main's read of the copy is refused.
+     * the initialiser, which copies false, and main's assertion fails; so it does in the check.
      */
     @RefusedAtFirstUse("Copy")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void initialValueCopiedFromCleanupWrite_isRefused() {
-        refused("cleanup-initialiser-copies", "MpCleanupMemoryCheckTest$Copy.seen", () -> program(() -> {
+    public void initialValueCopiedFromCleanupWrite_mainFails() {
+        mainFails("cleanup-initialiser-copies", "daemon not done", () -> program(() -> {
             Source.done = true;
             assertTrue(Copy.seen, "copied");
         }, () -> assertTrue(Copy.seen, "daemon not done")));
@@ -344,19 +357,20 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /**
-     * Pins a documented limit, a false alarm: the {@code finally} block reads back what it wrote to an object of its
-     * own, and is then the first to use a class. Main's read of the ordinary initial value is refused.
+     * The {@code finally} block reads back what it wrote to an object of its own, and is then the first to use a class.
+     * Main reads the ordinary initial value, and the check passes.
      */
     @RefusedAtFirstUse("Plain")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void initialValueAfterReadBack_isRefused() {
-        refused("cleanup-read-back", "MpCleanupMemoryCheckTest$Plain.limit", () -> program(() -> {
+    public void initialValueAfterReadBack_passes() throws Exception {
+        JmcModelCheckerReport r = check("cleanup-read-back", () -> program(() -> {
             Flag own = new Flag();
             own.done = true;
             assertTrue(own.done, "read back");
             assertEquals(5, Plain.limit);
         }, () -> assertEquals(5, Plain.limit)));
+        assertEquals(1, r.getTotalIterations());
     }
 
     /** A class whose initialiser records its thread. */
@@ -365,17 +379,16 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /**
-     * Pins a documented limit, a pass that should fail: in the program main runs the initialiser, and its assertion
-     * that another thread did fails. In the check the {@code finally} block has run it, and the check passes.
+     * In the program main runs the initialiser, and its assertion that another thread did fails; so it does in the
+     * check, although the {@code finally} block has run the initialiser before.
      */
     @RefusedAtFirstUse("Created")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void initialiserRecordingItsThread_isNotNoticed() throws Exception {
-        JmcModelCheckerReport r = check("cleanup-initialiser-thread", () -> program(
+    public void initialiserRecordingItsThread_mainFails() {
+        mainFails("cleanup-initialiser-thread", "initialised by main", () -> program(
                 () -> assertTrue(Created.creator == Thread.currentThread(), "initialised here"),
                 () -> assertTrue(Created.creator != Thread.currentThread(), "initialised by main")));
-        assertEquals(1, r.getTotalIterations());
     }
 
     /** A static flag. */
@@ -389,19 +402,17 @@ public class MpCleanupMemoryCheckTest {
     }
 
     /**
-     * Pins a documented limit, a pass that should fail: in the program main sets the flag and then runs the
-     * initialiser, which copies true, and main's assertion fails. In the check the {@code finally} block has run the
-     * initialiser before main set the flag, and the check passes.
+     * In the program main sets the flag and then runs the initialiser, which copies true, and main's assertion fails;
+     * so it does in the check, although the {@code finally} block has run the initialiser before main set the flag.
      */
     @RefusedAtFirstUse("Later")
     @Test
     @SuppressWarnings("checkstyle:MethodName")
-    public void initialiserCopyingTooEarly_isNotNoticed() throws Exception {
-        JmcModelCheckerReport r = check("cleanup-initialiser-copies-early", () -> program(
+    public void initialiserCopyingTooEarly_mainFails() {
+        mainFails("cleanup-initialiser-copies-early", "copied after main has set the flag", () -> program(
                 () -> assertTrue(!EarlyCopy.seen, "not set yet"), () -> {
                     Later.done = true;
                     assertTrue(!EarlyCopy.seen, "copied after main has set the flag");
                 }));
-        assertEquals(1, r.getTotalIterations());
     }
 }
