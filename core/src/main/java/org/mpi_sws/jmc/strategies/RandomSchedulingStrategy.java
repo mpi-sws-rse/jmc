@@ -291,6 +291,12 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
         // TODO: complete this
     }
 
+    /** The recorded trace is not read, so the check has to run again. */
+    @Override
+    public boolean followsRecordedTrace() {
+        return false;
+    }
+
     /**
      * ExtRandom mirrors {@link Random} while exposing its internal seed for replay and
      * validating that the local Linear Congruential Generator (LCG) step matches {@link Random#next(int)}.
