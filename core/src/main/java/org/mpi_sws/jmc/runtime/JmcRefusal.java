@@ -61,7 +61,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * initializer, so it can read the field before the initializer has run in an execution. The agent
  * reports it with {@link #outsideClassUsesStatic}. A class outside the packages that extends a
  * class inside them with static state has no call that initializes that superclass either; the
- * agent reports it with {@link #outsideSubclassOfStatics}.
+ * agent reports it with {@link #outsideSubclassOfStatics} or {@link #outsideSubclassOfUnread}.
  *
  * <p>Limits. As the runtime, this serves one check at a time. The check ends with the iteration, so
  * not at all if the program catches the exception and then runs for ever. A class whose static

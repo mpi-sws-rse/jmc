@@ -49,7 +49,11 @@ import org.objectweb.asm.Opcodes;
  * reading class or one of its parents, or is kept and finished when it is shown.
  *
  * <p>Not seen: an access by reflection, by a method or variable handle that is looked up at run
- * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
+ * time, or by native code; the creation of an object of a class inside the packages whose
+ * constructor arguments read what the initializer of that class writes, since the initializer
+ * runs at the entry of the constructor, after the arguments; a use of a static field of a class
+ * inside the packages that the JVM initializes itself and that extends a class whose
+ * initializer the agent moves, which then does not run; a use in a hidden class, or in a class of JMC other than its tests
  * and example programs; a use in a class that the JVM loaded before the agent started, if its
  * loader does not give its class file; a use in a class of the packages {@code
  * org.apache.logging.log4j} and {@code org.objectweb.asm} (and the packages below them) that
@@ -78,8 +82,8 @@ import org.objectweb.asm.Opcodes;
  * scanned, whether or not the program uses it. Not seen: a hidden class that extends a class
  * inside the packages; a subclass that is a class of the Java platform, of the test tools or
  * of the agent; a subclass that the JVM loaded before the agent started, if its loader does
- * not give its class file and no packages were named; a superclass that the loader of the
- * subclass gives from another place than the one it defines the class from.
+ * not give its class file and no packages were named; a superclass for which the loader of
+ * the subclass gives another class file than the one the class is defined from.
  */
 public final class JmcOutsideUseScan {
 

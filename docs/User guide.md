@@ -366,24 +366,28 @@ There are two remedies:
   it instrumented too. The same holds once a class outside the instrumented packages has been
   loaded that extends a class inside them with a static initialiser or a static field that is no
   constant, whether or not the program uses it: its code could run before that superclass is
-  initialised, or without initialising it. A superclass whose class file cannot be read counts.
-  This also ends checks of three kinds of correct programs, because the agent cannot tell them
-  from the wrong ones. With `com.example.Base` instrumented and holding a static counter, and
+  initialised, or without initialising it. A superclass inside the packages whose class file
+  cannot be read counts.
+  This also ends checks of correct programs, mainly of three kinds, because the agent cannot
+  tell them from the wrong ones. With `com.example.Base` instrumented and holding a static counter, and
   `lib.Plugin extends Base` not instrumented: a program that only loads `lib.Plugin`, for
   example by `Plugin.class.getName()`, and never uses it; a program in which instrumented code
   always makes the first use, `new Plugin()` in your own class; and a program in which the
   library itself runs `new Plugin()` where `Plugin` has no static state and its constructor
-  reads nothing before it calls `super()`. In all three, have `lib.Plugin` instrumented too.
+  does nothing before it calls `super()`. In all three, have `lib.Plugin` instrumented too.
   The JVM does not show the agent a class that is loaded while another class
   is being loaded. Such a class ends the check as well if it is inside the instrumented packages,
   or if it is outside them and a class loader of the program defines it or it has no class file;
   the message says so, and loading the class before the check starts avoids it, unless the
   program makes a new class loader in every execution. One on the class
-  path is read then and refused only for such an access; classes that Java generates for
+  path is read then and refused only for such an access or such a superclass; classes that Java generates for
   reflection, proxies and lambdas are left out. Not noticed, and then the value can be wrong
-  without a message: an access by reflection, by a method or variable handle or by
-  `Class.forName` from a class outside the packages; a hidden class that extends a class inside
-  them; an access from a class of the packages `org.apache.logging.log4j` or
+  without a message: a use by reflection, by a method or variable handle or by
+  `Class.forName` from a class outside the packages; `new Base(argument)` in a class outside
+  the packages, where the argument reads what the initialiser of `Base` writes; a read or
+  write, from outside the packages, of a static field of a class inside them that has a
+  finalizer or is marked `@JmcIgnoreInstrumentation` and extends a class whose initialiser
+  JMC runs; a hidden class that extends a class inside them; an access from a class of the packages `org.apache.logging.log4j` or
   `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class
   inside the default scope that was loaded without being shown to the agent.
 
