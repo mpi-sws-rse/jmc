@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
+import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -121,6 +123,26 @@ class SharedArrayLimitTest {
         }
     }
 
+    /** A list of the program with a method {@code toArray} of its own. */
+    private static final class OwnList extends AbstractList<String> {
+        @Override
+        public String get(int index) {
+            return "x";
+        }
+
+        @Override
+        public int size() {
+            return 1;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T[] toArray(T[] array) {
+            array[0] = (T) "x";
+            return array;
+        }
+    }
+
     private void program(String name) {
         int[] a = new int[2];
         switch (name) {
@@ -135,6 +157,19 @@ class SharedArrayLimitTest {
             case "toArray" -> {
                 Object[] o = new Object[3];
                 run(() -> List.of("x").toArray(o), () -> field = o[1] == null ? 0 : 1);
+            }
+            case "toArray, no JDK class" -> {
+                Object[] o = {"x", "y"};
+                run(() -> new CopyOnWriteArrayList<>(List.of("x")).toArray(o), () -> field = o[0] == null ? 0 : 1);
+            }
+            case "toArray, own class" -> {
+                Object[] o = {"x", "y"};
+                List<String> own = new OwnList();
+                run(() -> own.toArray(o), () -> field = o[0] == null ? 0 : 1);
+            }
+            case "toArray, larger" -> {
+                Object[] o = new Object[1];
+                run(() -> List.of("x", "y").toArray(o), () -> field = o[0] == null ? 0 : 1);
             }
             case "two locks" -> {
                 Object one = new Object();
@@ -392,7 +427,8 @@ class SharedArrayLimitTest {
         "random, lost update", "pct, lost update", "fair-pct, lost update", "random, write and read",
         "random, clone", "random, arraycopy", "random, fill", "random, sort", "random, equals", "random, toArray",
         "random, field before", "random, array in a field", "random, empty block before",
-        "random, two locks", "random, with main", "random, after an enum"
+        "random, two locks", "random, with main", "random, after an enum", "random, 'toArray, no JDK class'",
+        "random, 'toArray, own class'", "pct, 'toArray, own class'", "fair-pct, 'toArray, own class'"
     })
     void shared(String strategy, String program) throws Exception {
         List<String> limits = limits(strategy, () -> program(program));
@@ -440,7 +476,7 @@ class SharedArrayLimitTest {
                 "threads in an array", "variable arguments", "own slots", "filled before", "own arrays",
                 "lock", "wait and notify", "volatile", "atomic", "pool",
                 "halves", "even and odd", "clean-up", "terminated pool", "enum, one thread",
-                "failed store", "many arrays", "neighbours"
+                "failed store", "many arrays", "neighbours", "toArray, larger"
             })
     void notShared(String program) throws Exception {
         // Under pct a loop that looks again can keep the others from their turn.

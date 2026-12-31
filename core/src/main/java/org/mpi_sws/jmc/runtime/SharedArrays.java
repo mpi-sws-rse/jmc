@@ -287,11 +287,6 @@ final class SharedArrays {
         }
     }
 
-    /** Whether a note is still wanted: the caller can then do more for {@link #access}. */
-    static boolean isLooking() {
-        return looking && !found;
-    }
-
     /** Keeps an access. Returns what the check says of it, or {@code null}. */
     private static synchronized String limit(Object array, Range access) {
         if (Generation.isLeftover()) {
