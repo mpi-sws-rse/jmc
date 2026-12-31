@@ -203,6 +203,16 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy runs the beginning of an earlier execution again and needs the program to do the
+     * same there. It cannot use a program whose random numbers differ in each execution.
+     *
+     * @return {@code true} if it does; {@code false} by default
+     */
+    default boolean repeatsExecutions() {
+        return false;
+    }
+
+    /**
      * Whether a check has to say that the strategy can miss a race on an array element, if tasks of the program
      * share one: the strategy switches tasks at the accesses to a field, but not at those to an element.
      *

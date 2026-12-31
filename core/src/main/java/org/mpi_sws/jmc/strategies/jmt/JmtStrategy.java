@@ -589,6 +589,11 @@ public class JmtStrategy extends TrackActiveTasksStrategy implements ExecutionRe
     }
 
     @Override
+    public boolean repeatsExecutions() {
+        return true;
+    }
+
+    @Override
     public boolean knowsUpdateEvents() {
         return true;
     }

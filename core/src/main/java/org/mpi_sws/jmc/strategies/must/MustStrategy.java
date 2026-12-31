@@ -228,6 +228,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     @Override
+    public boolean repeatsExecutions() {
+        return true;
+    }
+
+    @Override
     public boolean knowsUpdateEvents() {
         return true;
     }
