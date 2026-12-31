@@ -16,6 +16,7 @@ import org.mpi_sws.jmc.runtime.RegionProfiler.Counter;
 import org.mpi_sws.jmc.runtime.RegionProfiler.Region;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoiceValue;
+import org.mpi_sws.jmc.strategies.StaticInitRules;
 import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
@@ -1091,5 +1092,11 @@ public class TrustStrategy extends TrackActiveTasksStrategy
         /** Pick the schedulable active task with the highest id in the execution graph. */
         LIFO,
         // TODO : add RR
+    }
+
+    /** {@inheritDoc} Not for a subclass: an estimate does not know of an initializer that belongs to one task. */
+    @Override
+    public StaticInitRules staticInitRules() {
+        return getClass() == TrustStrategy.class ? StaticInitRules.SAME_EVENTS : StaticInitRules.NONE;
     }
 }

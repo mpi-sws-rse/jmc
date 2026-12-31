@@ -12,6 +12,7 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 import org.mpi_sws.jmc.util.FileUtil;
 import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
@@ -426,5 +427,11 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     @Override
     public boolean missesRacesOnArrayElements() {
         return true;
+    }
+
+    /** {@inheritDoc} Not for a subclass that estimates: it derives a number from the executions. */
+    @Override
+    public StaticInitRules staticInitRules() {
+        return this instanceof EstimationStrategy ? StaticInitRules.NONE : StaticInitRules.ORDERED;
     }
 }

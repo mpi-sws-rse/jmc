@@ -284,6 +284,16 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * How a class may be initialized at its first use in each execution under this strategy. A subclass inherits the
+     * answer, so it has to answer itself if it cannot handle the same.
+     *
+     * @return {@link StaticInitRules#NONE} by default: it is refused
+     */
+    default StaticInitRules staticInitRules() {
+        return StaticInitRules.NONE;
+    }
+
+    /**
      * Whether the strategy knows an atomic update as one event: a read event with the parameters {@code
      * updateWrites} and {@code updateValue}. A strategy that orders the accesses to a location and does
      * not know them would take the update as a read and miss the orders of two updates. It gets a read
