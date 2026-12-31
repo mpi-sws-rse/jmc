@@ -767,6 +767,14 @@ constructor of such a subclass computes for `super(...)`. The initialiser then r
 JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen under `random`,
 `pct` and, for the static method, `trust`; `trust` has refused the second program. Instrument such subclasses too.
 
+If such a subclass also has a static initialiser of its own, the initialiser of the instrumented superclass can be missing
+in the whole check. This happens if code that is not instrumented reads a static field of the subclass, calls a static
+method of it or creates an object, if a method reference names the static method, and if the subclass has been used before
+the check or in an earlier check of the same JVM. What the initialiser of the superclass writes is then missing, and no
+message says so. Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without
+`jmcManagedStatics=on`, `random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where
+main alone uses the subclass. So do not use the option for a program with such a subclass that you cannot instrument.
+
 ## Visualizing the execution graphs
 
 With the `trust` strategy and `debug = true`, JMC records the execution graphs in the report directory
