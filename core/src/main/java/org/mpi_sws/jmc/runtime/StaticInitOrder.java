@@ -936,7 +936,7 @@ public final class StaticInitOrder {
         String assumption =
                 "the program does not use the random numbers that the static initializer of class "
                         + (inner == null ? again : inner.type).getName()
-                        + " makes (code before this check has initialized classes)";
+                        + " makes (earlier code in this JVM has initialized classes)";
         CheckAssumptions.note(assumption);
         // For a check whose executions run in other JVMs, which hand on the limits only.
         CheckLimits.note("The result assumes that " + assumption + ".");
