@@ -764,8 +764,8 @@ JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names th
 One case gives a wrong value with `jmcManagedStatics=on` only: code that JMC does not instrument is the first to use an
 instrumented class, for example through a static method of a subclass that is not instrumented, or in an argument that the
 constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of the program that
-JMC sees, and code that reads the fields before that gets the value from before the initialiser. Instrument such
-subclasses too.
+JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen under `random`,
+`pct` and, for the static method, `trust`; `trust` has refused the second program. Instrument such subclasses too.
 
 ## Visualizing the execution graphs
 
