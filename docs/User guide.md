@@ -774,6 +774,8 @@ The same happens without a subclass if code that is not instrumented reads a sta
 `Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and undoes it.
 Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's values. Calling a
 static method or a constructor by reflection, or a static method by a method handle, gave Java's values with the option.
+Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and a field read through a
+method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented code without the option.
 
 In the second, the subclass that is not instrumented also has a static initialiser of its own; a static field with a
 computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole check, and
