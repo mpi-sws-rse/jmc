@@ -256,6 +256,12 @@ final class StaticChecks {
         return counts;
     }
 
+    /** Returns how many of the executions of a check that finds no failure were blocked, as "1 of 2". */
+    static String blocked(String strategy, int iterations, Runnable program) throws JmcCheckerException {
+        JmcModelCheckerReport report = check(strategy, iterations, program);
+        return report.getBlockedIterations() + " of " + report.getTotalIterations();
+    }
+
     /**
      * Asserts that a check ends as not supported.
      *

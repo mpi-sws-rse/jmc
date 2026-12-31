@@ -77,9 +77,9 @@ class CheckAssumptionsTest {
                         }));
     }
 
-    /** Clean-up code after a failed assumption runs in Java too, and the other tasks see what it does. */
+    /** No other task sees what the clean-up code does after a failed assumption. */
     @Test
-    void cleanUpAfterAFailedAssumptionCounts() throws JmcCheckerException {
+    void cleanUpAfterAFailedAssumptionNotesNothing() throws JmcCheckerException {
         for (String strategy : List.of("trust", "random")) {
             JmcModelCheckerReport report =
                     check(
@@ -102,7 +102,7 @@ class CheckAssumptionsTest {
                                     throw new IllegalStateException(e);
                                 }
                             });
-            assertEquals("a holds and b holds", report.getAssumption(), strategy);
+            assertEquals("a holds", report.getAssumption(), strategy);
         }
     }
 

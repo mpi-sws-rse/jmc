@@ -271,8 +271,8 @@ final class RepeatedExecutionProgram {
                                         // Nothing follows that would differ too.
                                         JmcAssume.assume(first == firstResult);
                                     });
+                    // No join: main would not go on after a false assumption.
                     thread.start();
-                    thread.join();
                     p.addInTwoThreads(lock);
                 }
                 case "other object" -> {

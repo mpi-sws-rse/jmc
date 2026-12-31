@@ -21,6 +21,12 @@ final class EventBound {
     /** The number of events of the current execution. */
     private long events;
 
+    /** The number of steps of the task that is being stopped, in its clean-up code. */
+    private long afterTheStop;
+
+    /** The task that is being stopped, or 0. */
+    private long stopped;
+
     /** The number of events of each task, by task id. */
     private long[] eventsOfTask = new long[16];
 
@@ -53,6 +59,8 @@ final class EventBound {
     /** Starts a new execution. */
     synchronized void reset() {
         events = 0;
+        afterTheStop = 0;
+        stopped = 0;
         message = null;
         ended = false;
         Arrays.fill(eventsOfTask, 0);
@@ -84,6 +92,27 @@ final class EventBound {
     synchronized boolean countStep(long task) {
         count(Math.toIntExact(task), null);
         return passed();
+    }
+
+    /** A task is stopped. It has a count of its own, which goes on if the same task is stopped again. */
+    synchronized void nextStop(long task) {
+        if (task != stopped) {
+            stopped = task;
+            afterTheStop = 0;
+        }
+    }
+
+    /**
+     * Counts a step of the clean-up code of a task that is being stopped. The next task is stopped only when this
+     * one has ended, and it can catch its stop in a loop.
+     *
+     * @param type the type of the event, or {@code null}
+     * @throws Exit if there are more steps than the bound: the thread ends, and the execution goes on to its end
+     */
+    synchronized void countAfterTheStop(JmcRuntimeEvent.Type type) {
+        if (max > 0 && ++afterTheStop > max && !isEnd(type)) {
+            throw new Exit("the clean-up code of a stopped task has more than " + max + " steps");
+        }
     }
 
     private void count(int task, JmcRuntimeEvent.Type type) {

@@ -8,6 +8,7 @@ import org.mpi_sws.jmc.runtime.GenerationCarrier;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeUtils;
 import org.mpi_sws.jmc.runtime.LeftoverThreadExit;
+import org.mpi_sws.jmc.runtime.StaticInitOrder;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -704,6 +705,7 @@ public class JmcScheduledExecutorService  extends ScheduledThreadPoolExecutor {
                     LOGGER.debug("Scheduled worker {}  received task {}", id,  taskId);
                     workCounter.incrementAndGet();
                     carried = generation;
+                    StaticInitOrder.threadTakesATask();
                     names.start(carried);
                     try {
                         JmcRuntime.threadStarts(taskId);

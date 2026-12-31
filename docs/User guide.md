@@ -72,11 +72,20 @@ test in whichever thread it occurs. So does an exception of the strategy itself 
 the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
 thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
 does not hold (`JmcAssume`) is no failure. The rule: a failed assumption stops the task there for good, and its clean-up
-counts for nothing. What the task did before, and what the other threads do, counts. This version does not keep the rule
-in full: the `finally` blocks of the stopped thread run, it leaves its `synchronized` blocks, and the other threads see
-what this writes and that it releases a lock. So a check can report a failure that exists only because of this clean-up;
-no failure is missed. The processes of the message-passing API have
-[their own rules](must-api.md#failures-finally-assertions).
+counts for nothing. What the task did before, and what the other threads do, counts. The task keeps its locks and
+monitors, and a thread that joins it waits for ever; such an execution counts as blocked. Its `finally` blocks run only
+when the execution is over, and nothing in them is a failure, with one exception: if the memory or the stack of the JVM
+runs out there, the test fails, because JMC itself may have been cut short. A loop there that catches every `Throwable`
+can keep the check from ending. If another thread waits for the stopped task in a way that Java can end, by
+`awaitTermination` with a time limit, or after `shutdownNow` or `Future.cancel`, the test ends with "not supported": JMC
+has no execution in which that wait ends. A static field that such a block writes and no static initialiser sets keeps
+the value for the next execution, as after any other write. If such a block is the first code of all that uses a class,
+the static initialiser of the class runs to its end. If it starts a thread, waits, uses the message-passing API or
+throws an exception there, the test ends with "not supported"; if that happened after its last execution, a later test
+in the same JVM that uses the class fails with `NoClassDefFoundError`. Under `trust` such a first use can end the test with
+"it did not repeat an execution"; the class can be used all the same, and the next run of the test in the JVM does not
+say so. The estimation strategies do not follow the rule; there the other threads see the clean-up.
+The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
 
@@ -125,10 +134,9 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
-- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
-  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
-  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
-  wait for no thread or task that can wait for ever.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. If the clean-up code
+  (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for a thread or a pool's task that has not
+  ended, JMC stops it again there.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
@@ -588,7 +596,9 @@ Two more uses of static initialisers end a check with "not supported":
   as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
   execution. Declare the field in a class.
 - without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
-  with its thread. The JVM never runs it again, so the check is refused from its next execution on, and so is a later
+  with its thread. JMC does so if the thread was already in the initialiser when its execution ended, or if the
+  initialiser began later and does what JMC cannot let it do without an execution, such as starting a thread.
+  The JVM never runs it again, so the check is refused from its next execution on, and so is a later
   check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
   that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
   `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
@@ -650,9 +660,7 @@ on `random`. They try some values, not all. A seed given to `JmcRandom` is ignor
 stored with an earlier version of JMC can lead to a different execution with this one; for which kinds of programs, see
 "Replay" in the README. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
-`REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
-`JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
-explored.
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
 
 `ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
 that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.

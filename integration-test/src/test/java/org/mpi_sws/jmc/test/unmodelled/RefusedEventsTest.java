@@ -136,34 +136,22 @@ public class RefusedEventsTest {
         }
     }
 
-    /**
-     * A task that an assumption has stopped sends in its clean-up code. The other tasks go on and can see what is
-     * missing.
-     */
+    /** A task that an assumption has stopped sends in its clean-up code. No other task can see what is missing. */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct"})
-    void isRecordedAfterTheTaskWasStopped(String strategy) {
-        JmcCheckerException e =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () -> stoppedTaskCleansUp(strategy, () -> () -> operate("send")));
-        assertTrue(e.getMessage().startsWith("MP_SEND_EVENT is not supported by "), e.getMessage());
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void isNoFailureInAStoppedTask(String strategy) throws JmcCheckerException {
+        stoppedTaskCleansUp(strategy, () -> () -> operate("send"));
     }
 
     /** As before, with a call that trust refuses. */
     @Test
-    void refusedCallIsRecordedAfterTheTaskWasStopped() {
-        JmcCheckerException e =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () ->
-                                stoppedTaskCleansUp(
-                                        "trust",
-                                        () -> {
-                                            ReentrantLock lock = new ReentrantLock();
-                                            return lock::isLocked;
-                                        }));
-        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    void refusedCallIsNoFailureInAStoppedTask() throws JmcCheckerException {
+        stoppedTaskCleansUp(
+                "trust",
+                () -> {
+                    ReentrantLock lock = new ReentrantLock();
+                    return lock::isLocked;
+                });
     }
 
     /** {@code program} is called by main and gives what the stopped task does in its clean-up code. */
@@ -192,10 +180,7 @@ public class RefusedEventsTest {
                                 }));
     }
 
-    /**
-     * A task that an assumption stops keeps its worker for ever, but a pool with a free worker runs
-     * the other tasks. JMC can give them to the stopped worker, and what they are refused counts.
-     */
+    /** A task that an assumption stops keeps its worker for ever, and a free worker of the pool runs the others. */
     private static void afterAStoppedTask(int workers, Runnable next) {
         ExecutorService pool = Executors.newFixedThreadPool(workers);
         pool.execute(() -> JmcAssume.assume(false));
@@ -211,17 +196,20 @@ public class RefusedEventsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"random, 1", "random, 2", "pct, 1", "pct, 2"})
-    void isRecordedInTheTaskAfterAStoppedOne(String strategy, int workers) {
-        assertThrows(
-                JmcCheckerException.class,
-                () ->
-                        new JmcModelChecker(configuration(strategy).build())
-                                .check(
-                                        new JmcFunctionalTestTarget(
-                                                "refusal",
-                                                () -> afterAStoppedTask(workers, () -> operate("choice")))));
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void isRecordedInTheTaskAfterAStoppedOne(String strategy) throws JmcCheckerException {
+        assertThrows(JmcCheckerException.class, () -> refusedAfterAStoppedTask(strategy, 2));
+        // The task never gets the only worker.
+        refusedAfterAStoppedTask(strategy, 1);
     }
+
+    private static void refusedAfterAStoppedTask(String strategy, int workers) throws JmcCheckerException {
+        new JmcModelChecker(configuration(strategy).build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "refusal", () -> afterAStoppedTask(workers, () -> operate("choice"))));
+    }
+
 
     /** A stopped task gets no interrupt from a wait: the loop would never end. */
     @Test

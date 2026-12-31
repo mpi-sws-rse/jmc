@@ -18,7 +18,7 @@ Runnable example: [`examples/pingpong/PingPong.java`](examples/pingpong/PingPong
 | `handle.await()` | waits for the process to end; rethrows on the awaiting thread whatever ended the process body (e.g. an `AssertionError`) |
 | `handle.tid()`, `pending.tid()` | the process's identity, valid in the current execution only |
 | `MpProcess.self()` | the caller's `Tid` |
-| `MpProcess.assume(cond)` | `assume(false)` stops the calling process there for good, as *blocked*, and its clean-up counts for nothing; the rest of the program continues. At present `must` still reports an assertion that fails in the clean-up, and refuses a call of this API there |
+| `MpProcess.assume(cond)` | `assume(false)` stops the calling process there for good, as *blocked*, and its clean-up counts for nothing; the rest of the program continues |
 
 Rules the runtime enforces:
 - every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks,
@@ -137,15 +137,16 @@ states.
     the agent (array elements and atomic updates only with the agent option `readValues`). Elsewhere, and for
     memory behind library classes such as a list, it is not noticed, and the check can pass where the program
     fails. Details of this check: an atomic update by such code counts as a write even when it changed
-    nothing. What a static initialiser sets up when such code is the first to use a class is taken for the
-    class's ordinary initial state and does not count. That is a rule of thumb: an initialiser that changes
-    an object which existed before, records its thread or the time, or copies memory that the program changes
-    later goes unnoticed; an initialiser's write to a static field of another class (one whose own initialiser
-    is not running at that moment) counts, and a later read of it is reported, even where the program's own
-    first use of the class would have made that write; and once such code has read a place that still counts
-    as written by such code, of any process, the initial values of any class it uses first count too, and a
-    later read of them is reported. Two classes of the same name from different class loaders are not told
-    apart. A process
+    nothing. A class that only such code has used does not keep what its static initialiser set up there: the
+    initialiser runs again when main or a process first uses the class, as in the program. This needs a class
+    that JMC initialises again in each execution. Not noticed is an initialiser that changed, while such code ran
+    it, an object which existed before. If it wrote a static field of another class there, a later use of that class
+    is refused, even where the program's own first use would have made that write.
+    A class that the agent does not instrument in full keeps what its initialiser set up when such code ran
+    it: not noticed there is an initialiser that recorded its thread or the time, or copied memory that the
+    program changes later. An enum keeps it too, but only values that cannot change (a static field of an enum
+    that can change is refused): not noticed there is a time or a copied value in such a field.
+    Two classes of the same name from different class loaders are not told apart. A process
     that catches every exception around such a call in a loop (`catch (Exception e)` or wider) and calls again
     never ends, and neither does the run; catch the exceptions of your program only.
   - *Other concurrency.* Java locks, `synchronized` blocks, `wait`/`notify` and threads that are not processes of
@@ -313,11 +314,14 @@ visible message may name main, a visible role or a payload-nameable role, never 
   `assert` statements need `-ea` on the launcher's JVM; `throw new AssertionError(...)` works without it. The
   launcher tests `exit1_assertionInProcess`, `exit1_assertionInMain` and `exit1_assertionInMain_onLastIteration`
   (`core/src/test/java/org/mpi_sws/jmc/mp/launch/MpLauncherTest.java`) prove this.
-- A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
-  API or, if the check models shared memory, use that. Under `mp-state` and `mp-random` a call of this API from
-  such code has no effect and stops the process again, what the code throws is no failure, and a process it starts
-  does not run; the verdict is that of the program without that code. A process is stopped in this way only when no
+- A `finally` block of a process may run after the process was stopped; it must not block or loop. Under `must`,
+  `mp-state` and `mp-random` a call of this API from such code has no effect and stops the process again, what the code
+  throws is no failure, and a process it starts does not run; the verdict is that of the program without that code. The
+  same holds for shared memory if the check models it under `must`; but if such code writes a static field, and another
+  process or main uses a static field of the same class, the run ends with "ownership". Without `readValues` and the
+  ownership check `must` does not look at fields, and the write is seen. A process is stopped in this way only when no
   process can run any more, when main has returned and it is a daemon, or when the search has finished with this
-  execution. What such code writes to shared memory is not covered, nor what a process other than main does after it
-  has awaited a stopped process that went on. All this is about a process that waits or has called
-  `MpProcess.assume(false)`; after `JmcAssume.assume(false)` the clean-up still has its effect in this version.
+  execution. Under `mp-state`, what such code writes to shared memory is not covered, nor what a process other than main
+  does after it has awaited a stopped process that went on. All this is about a process that waits or whose assumption
+  has failed. `JmcAssume.assume(false)` does the same as `MpProcess.assume(false)` under `must` and `mp-random`;
+  `mp-state` does not accept it.

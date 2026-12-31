@@ -3,6 +3,7 @@ package org.mpi_sws.jmc.strategies.tracker;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
+import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
@@ -64,6 +65,44 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
         this.trackers = trackers;
     }
 
+    /** The tasks that are not scheduled again in this iteration, whatever the trackers say. */
+    private final Set<Long> waitingForEver = new HashSet<>();
+
+    /**
+     * Takes a task out of the active ones until the end of the iteration. {@link #markInactive(Long)} holds
+     * only until the next event of any task.
+     *
+     * @param threadId the task
+     */
+    protected void waitForEver(Long threadId) {
+        synchronized (tasksLock) {
+            waitingForEver.add(threadId);
+            for (Tracker tracker : trackers) {
+                if (tracker instanceof TrackStaticInit initializers) {
+                    initializers.waitsForEver(threadId);
+                }
+            }
+            activeTasks.remove(threadId);
+        }
+    }
+
+    /**
+     * Whether each task that has not ended was taken out by {@link #waitForEver(Long)}. Then none is left that could
+     * go on, whatever would end a wait in Java.
+     *
+     * @param mainEnded whether main has ended
+     */
+    protected boolean isOnlyWaitingForEver(boolean mainEnded) {
+        synchronized (tasksLock) {
+            for (Long task : allTasks) {
+                if (!waitingForEver.contains(task) && !JmcRuntime.hasEnded(task) && !(mainEnded && task == 1L)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -104,6 +143,8 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("Active tasks: {}", new HashSet<>(localActiveTasks));
             }
+            localActiveTasks.removeAll(waitingForEver);
+
             // Refilled, not replaced: the set's internal history decides the iteration order that
             // getActiveTasks() copies, and strategies that pick by that order must see it unchanged.
             this.activeTasks.clear();
@@ -116,6 +157,7 @@ public abstract class TrackActiveTasksStrategy implements SchedulingStrategy {
         synchronized (tasksLock) {
             activeTasks.clear();
             allTasks.clear();
+            waitingForEver.clear();
         }
         for (Tracker tracker : trackers) {
             tracker.reset();

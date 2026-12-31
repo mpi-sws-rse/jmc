@@ -334,7 +334,7 @@ class P4AssumeTest {
         assertFalse(p.afterAssumeRan, "a statement after the assume ran");
     }
 
-    // ------------------------------------------------------------------ the five counterexamples, refused
+    // ------------------------------------------------------------------ the five counterexamples
 
     /**
      * A counterexample under Must after P4: refused with the message, in bounded time (the method's timeout),
@@ -342,6 +342,19 @@ class P4AssumeTest {
      */
     static void refused(String tag, Runnable program, String names) throws InterruptedException {
         refusedWith(tag, program, "must: " + names + TAIL);
+    }
+
+    /** The clean-up of a stopped process: one blocked graph, as main waits for the process, and none with a Block. */
+    private static void hasNoEffect(String tag, Runnable program) throws InterruptedException {
+        P4Must s = new P4Must(1L, DIR + tag);
+        Run r = must(tag, program, s).run();
+        System.out.println("P4 no effect " + tag + ": " + r.failure() + " items " + s.itemsSeen());
+        assertEquals("", r.failure());
+        assertTrue(s.exhausted());
+        assertEquals(0, s.distinctCompleteGraphs(), "complete graphs");
+        assertEquals(1, s.distinctBlockedGraphs(), "blocked graphs");
+        assertEquals(List.of(), s.blockItems(), "stack items holding a Block");
+        assertEquals(List.of(), P4Must.awaitNoProcessThreads(10_000), "process threads still alive");
     }
 
     /** {@link #refused}, with the message in full. */
@@ -356,38 +369,38 @@ class P4AssumeTest {
 
     @Test
     @Timeout(120)
-    void ce1_refused_recv() throws Exception {
-        refused("ce1-recv", new P4CharPrograms("ce1_recv"), "task m/0 raised a nondet after process m/0 was blocked");
+    void ce1_hasNoEffect_recv() throws Exception {
+        hasNoEffect("ce1-recv", new P4CharPrograms("ce1_recv"));
     }
 
     @Test
     @Timeout(120)
-    void ce1_refused_assume() throws Exception {
-        refused("ce1-assume", new P4Programs("ce1_assume"), "task m/0 raised a nondet after process m/0 was blocked");
+    void ce1_hasNoEffect_assume() throws Exception {
+        hasNoEffect("ce1-assume", new P4Programs("ce1_assume"));
     }
 
     @Test
     @Timeout(120)
-    void ce2_refused_recv() throws Exception {
-        refused("ce2-recv", new P4CharPrograms("ce2_recv"), "task m raised a nondet after process m/0 was blocked");
+    void ce2_hasNoEffect_recv() throws Exception {
+        hasNoEffect("ce2-recv", new P4CharPrograms("ce2_recv"));
     }
 
     @Test
     @Timeout(120)
-    void ce2_refused_assume() throws Exception {
-        refused("ce2-assume", new P4Programs("ce2_assume"), "task m raised a nondet after process m/0 was blocked");
+    void ce2_hasNoEffect_assume() throws Exception {
+        hasNoEffect("ce2-assume", new P4Programs("ce2_assume"));
     }
 
     @Test
     @Timeout(120)
-    void ce3_refused_recv() throws Exception {
-        refused("ce3-recv", new P4CharPrograms("ce3_recv"), "task m/0 raised a nondet after process m/1 was blocked");
+    void ce3_hasNoEffect_recv() throws Exception {
+        hasNoEffect("ce3-recv", new P4CharPrograms("ce3_recv"));
     }
 
     @Test
     @Timeout(120)
-    void ce3_refused_assume() throws Exception {
-        refused("ce3-assume", new P4Programs("ce3_assume"), "task m/0 raised a nondet after process m/1 was blocked");
+    void ce3_hasNoEffect_assume() throws Exception {
+        hasNoEffect("ce3-assume", new P4Programs("ce3_assume"));
     }
 
     @Test

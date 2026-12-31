@@ -71,33 +71,23 @@ public class RandomValueTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct"})
-    void theNumberOfAHaltedThreadIsTheStrategys(String strategy) {
-        JmcCheckerException e = failure(strategy, RandomValueTest::writeOfAHaltedThread);
-        assertTrue(String.valueOf(e.getCause()).contains("one"), String.valueOf(e.getCause()));
+    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
+    void theNumberOfAHaltedThreadIsNotSeen(String strategy) throws Exception {
+        check(strategy, RandomValueTest::writeOfAHaltedThread);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"trust", "must"})
-    void theNumberOfAHaltedThreadIsRefused(String strategy) {
-        JmcCheckerException e =
-                failure(
-                        strategy,
-                        () -> {
-                            try {
-                                JmcAssume.assume(false);
-                            } finally {
-                                new JmcRandom().nextInt(2);
-                            }
-                        });
-        assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
-        assertTrue(e.getMessage().contains("RANDOM_VALUE"), e.getMessage());
-    }
-
-    @Test
-    void theWriteOfAHaltedThreadIsRefused() {
-        JmcCheckerException e = failure("trust", RandomValueTest::writeOfAHaltedThread);
-        assertInstanceOf(JmcUnsupportedEventException.class, e.getCause());
+    @ValueSource(strings = {"must", "trust"})
+    void aNumberInTheCleanUpIsNotRefused(String strategy) throws Exception {
+        check(
+                strategy,
+                () -> {
+                    try {
+                        JmcAssume.assume(false);
+                    } finally {
+                        new JmcRandom().nextInt(2);
+                    }
+                });
     }
 
     /** Counts the numbers that tasks got after the end of an execution. No model checker sees the field. */

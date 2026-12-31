@@ -326,7 +326,7 @@ public final class JmcRefusal {
             // Java does not come here. An exception for the call would take the place of what stops the task,
             // and the check would report it.
             JmcRuntime.rethrowIfCutShort();
-        } else {
+        } else if (!Generation.isOfAnEarlierOne()) {
             enter(current, new Refusal(message, null, null));
         }
         throw new JmcUnsupportedFeatureException(message);
@@ -414,10 +414,15 @@ public final class JmcRefusal {
      * the calling thread does all of it, nothing is refused here; for parallel streams see {@link
      * #refuseDividedWork}. A thread that an earlier check has left behind is refused in this one.
      *
-     * @return {@code true} if a check is running and the calling thread runs no task
+     * @return {@code true} if a check is running and the calling thread runs no task, or if the thread is {@linkplain
+     *     Generation#isFinishingAnInitializer finishing an initializer}
      * @throws JmcUnsupportedFeatureException if such a thread goes on for too long
      */
     static boolean isUnknownThread() {
+        if (Generation.isFinishingAnInitializer()) {
+            // Such a thread goes on in the same way, and there is nothing to refuse.
+            return true;
+        }
         Run current = run;
         Thread caller = Thread.currentThread();
         if (current == null || caller == current.checker || Generation.isKnownThread()) {
@@ -632,7 +637,9 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null && !JmcRuntime.isPastItsEnd()) {
             Generation.exitIfLeftover();
-            enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            if (!Generation.isOfAnEarlierOne()) {
+                enter(current, new Refusal(refusal.getMessage(), refusal.type(), refusal.by()));
+            }
         }
         return refusal;
     }
@@ -970,7 +977,9 @@ public final class JmcRefusal {
         Run current = run;
         if (current != null) {
             Generation.exitIfLeftover();
-            enter(current, new Refusal(message, null, null));
+            if (!Generation.isOfAnEarlierOne()) {
+                enter(current, new Refusal(message, null, null));
+            }
         }
     }
 

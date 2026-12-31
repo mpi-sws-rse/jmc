@@ -1522,11 +1522,22 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
      * initialisers may copy that.
      *
      * <p>This is a rule of thumb, and it is wrong for an initialiser whose result depends on who runs it or
-     * when. What goes unnoticed, so that a check can pass where the program fails: an initialiser that
-     * changes an object which existed before; one that records its thread or the time; one that copies
-     * memory which the program changes later (run early by clean-up code, it has copied the old value).
-     * What is remembered, and reported when a task that was not halted reads it, although the program has
-     * no error: an initialiser's write to a static field of another class whose own initialiser is not
+     * when. How far that matters depends on the class.
+     *
+     * <p>A class that JMC initialises again in each execution does not keep what an initialiser set up when
+     * only a halted process had used the class: the runtime initialises it again when a task of the program
+     * first uses it, in that task, so the program reads what its own first use gives. The excuse then covers
+     * writes that are thrown away. What still goes unnoticed, so that a check can pass where the program
+     * fails: an initialiser that changes an object which existed before, since that object keeps the change.
+     * A write of such an initialiser to a static field of another class is not excused here, and the runtime
+     * refuses a later use of that class.
+     *
+     * <p>A class that JMC does not initialise again (an enum, an interface, a class that the agent does not
+     * instrument in full) keeps the values of the one run that the JVM gave it, whoever ran it. There more
+     * goes unnoticed: an initialiser that records its thread or the time, and one that copies memory which
+     * the program changes later (run early by clean-up code, it has copied the old value). And there more
+     * is remembered, and reported when a task that was not halted reads it, although the program has no
+     * error: an initialiser's write to a static field of another class whose own initialiser is not
      * running on that thread (inside a nested initialisation the outer class's fields are excused), which
      * the program's own first use of the class would have made too; and the ordinary initial values of a
      * class first used by a halted process that has read a place still remembered as written after a halt,

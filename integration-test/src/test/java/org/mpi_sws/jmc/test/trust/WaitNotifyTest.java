@@ -420,25 +420,28 @@ public class WaitNotifyTest {
     }
 
     /**
-     * A halted thread that calls wait is no waiter: it takes no notification from another one. It has the
-     * monitor once, anywhere between the others, who have it 2 times if the thread does not wait and 3
-     * times if it does.
+     * A halted thread keeps the monitor, and its call of wait does not give it up. Main ends only if the halted
+     * thread has the monitor last: one execution if the other thread does not wait, and one if it does.
      */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
     void waitOfAHaltedThread(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
         assertEquals(
-                List.of("0", "0", "0", "1", "1", "1", "1"),
+                List.of("0", "1"),
                 results(
                         configuration(policy).build(),
                         WaitNotifyProgram::waitsAfterAnAssumption,
-                        new int[1]));
+                        blocked));
+        // The halted thread first, or after main, or after the other thread, or last: with a wait and without.
+        assertEquals(6, blocked[0]);
     }
 
     /** As above: main joins the thread that waits in every execution. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
     void waitOfAHaltedThreadUnordered(String strategy) throws Exception {
+        int[] blocked = new int[1];
         List<String> results =
                 results(
                         configuration(SchedulingPolicy.FIFO)
@@ -446,15 +449,17 @@ public class WaitNotifyTest {
                                 .numIterations(500)
                                 .build(),
                         WaitNotifyProgram::waitsAfterAnAssumption,
-                        new int[1]);
+                        blocked);
         assertEquals(Set.of("0", "1"), Set.copyOf(results));
-        assertEquals(500, results.size());
+        // The halted thread can also come after the end of main, which has its result then.
+        assertTrue(blocked[0] > 0);
     }
 
-    /** The same with a condition: the halted thread takes no signal and gives the lock up at its end. */
+    /** The same with a condition: the halted thread takes no signal and keeps the lock. */
     @ParameterizedTest
     @ValueSource(strings = {"random", "pct"})
     void awaitOfAHaltedThread(String strategy) throws Exception {
+        int[] blocked = new int[1];
         List<String> results =
                 results(
                         configuration(SchedulingPolicy.FIFO)
@@ -462,24 +467,28 @@ public class WaitNotifyTest {
                                 .numIterations(500)
                                 .build(),
                         WaitNotifyProgram::awaitsAfterAnAssumption,
-                        new int[1]);
+                        blocked);
         assertEquals(Set.of("0", "1"), Set.copyOf(results));
-        assertEquals(500, results.size());
+        // The halted thread can also come after the end of main, which has its result then.
+        assertTrue(blocked[0] > 0);
     }
 
     /**
-     * As above under trust, by hand: the halted thread takes the lock in one of 3 places if the other
-     * thread does not wait, and in one of 4 if it does.
+     * As above under trust, by hand: the halted thread takes the lock last, whether the other thread waits
+     * or not.
      */
     @ParameterizedTest
     @EnumSource(SchedulingPolicy.class)
     void awaitOfAHaltedThreadTrust(SchedulingPolicy policy) throws Exception {
+        int[] blocked = new int[1];
         assertEquals(
-                List.of("0", "0", "0", "1", "1", "1", "1"),
+                List.of("0", "1"),
                 results(
                         configuration(policy).build(),
                         WaitNotifyProgram::awaitsAfterAnAssumption,
-                        new int[1]));
+                        blocked));
+        // The halted thread first, or after main, or after the other thread, or last: with a wait and without.
+        assertEquals(6, blocked[0]);
     }
 
     /** The signal comes after the wait has begun, or before it and is lost. */
@@ -493,18 +502,20 @@ public class WaitNotifyTest {
         assertEquals(1, blocked[0]);
     }
 
-    /** The halted thread goes on with its cleanup after the notification: main can see its write. */
+    /** The cleanup of the halted thread does not release the lock: main never sees its write. */
     @ParameterizedTest
     @ValueSource(strings = {"trust", "random"})
-    void cleanupAfterTheNotificationOfAHaltedThread(String strategy) throws Exception {
+    void cleanupOfAHaltedThreadReleasesNoLock(String strategy) throws Exception {
+        int[] blocked = new int[1];
         JmcCheckerConfiguration config =
                 configuration(SchedulingPolicy.FIFO).strategyType(strategy).numIterations(200).build();
         List<String> results =
                 results(
                         config,
                         WaitNotifyProgram::notifiesAndUnlocksAfterAnAssumption,
-                        new int[1]);
-        assertEquals(Set.of("0", "1"), Set.copyOf(results));
+                        blocked);
+        assertEquals(Set.of("0"), Set.copyOf(results));
+        assertTrue(blocked[0] > 0);
     }
 
     /** Coverage is measured of a program with a wait that ends. */

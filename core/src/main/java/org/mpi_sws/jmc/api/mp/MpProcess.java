@@ -148,7 +148,7 @@ public final class MpProcess {
      * returns at once. For a process other than main it is exactly a blocking receive that nothing can
      * match; a daemon's failed assume makes the execution blocked (an unmatched receive of a daemon does
      * not). Statements after a failed assume never run; Java cleanup ({@code finally}) still runs while
-     * the process unwinds, and must not use this API.
+     * the process unwinds; its calls of this API have no effect.
      *
      * @param cond the condition
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task

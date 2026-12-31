@@ -21,6 +21,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <ul>
  *   <li>The thread that calls the model checker is assumed not to be a carrier. If a check were run on
  *       a {@code JmcThread}, that thread would be left over after the check's first iteration.
+ *   <li>A leftover thread that is the first to use a class runs the class's static initializer to its end ({@link
+ *       #isFinishingAnInitializer}). One that never ends keeps the thread.
  *   <li>A leftover thread runs program code between two runtime entries as before; under the {@code
  *       sync_points_only} instrumentation level plain field accesses are no entries, so it runs
  *       further before it ends. Program state it writes there is not undone.
@@ -238,7 +240,8 @@ public final class Generation {
      */
     static void beginDelivery() {
         DELIVERY.readLock().lock();
-        if (isLeftover()) {
+        // Also in an initializer that began late: no event of it may come here.
+        if (isOfAnEarlierOne()) {
             DELIVERY.readLock().unlock();
             throw new LeftoverThreadExit();
         }
@@ -265,6 +268,11 @@ public final class Generation {
      * @return {@code true} if the calling thread is left over
      */
     public static boolean isLeftover() {
+        return !isFinishingAnInitializer() && isOfAnEarlierOne();
+    }
+
+    /** As {@link #isLeftover}, also for a thread that {@linkplain #isFinishingAnInitializer finishes an initializer}. */
+    static boolean isOfAnEarlierOne() {
         Thread t = Thread.currentThread();
         if (t instanceof GenerationCarrier) {
             long g = ((GenerationCarrier) t).carriedGeneration();
@@ -272,6 +280,39 @@ public final class Generation {
         }
         Long g = CARRIED.get();
         return g != null && g != current;
+    }
+
+    /**
+     * Whether the calling thread is in a static initializer that has begun after the end of the thread's task or of its
+     * execution. The JVM runs an initializer only once: if JMC ended the thread there, no later execution could use the
+     * class. So the thread is not left over until the initializer has ended. It goes on as plain Java, and none of its
+     * operations is an event of an execution.
+     *
+     * @return whether it is
+     */
+    public static boolean isFinishingAnInitializer() {
+        return StaticInitOrder.isInALateOne();
+    }
+
+    /** Whether an initializer that the calling thread begins now is late; see {@link #isFinishingAnInitializer}. */
+    static boolean beginsLate() {
+        return isFinishingAnInitializer()
+                || isLeftover()
+                || (isKnownThread() || JmcRefusal.isOfTheCheck()) && JmcRuntime.isPastItsEnd();
+    }
+
+    /**
+     * As {@link #beginDelivery}, for a thread that must not end here.
+     *
+     * @return {@code false} if the thread is of an earlier iteration; then no delivery has begun
+     */
+    static boolean tryBeginDelivery() {
+        DELIVERY.readLock().lock();
+        if (isOfAnEarlierOne()) {
+            DELIVERY.readLock().unlock();
+            return false;
+        }
+        return true;
     }
 
     /**

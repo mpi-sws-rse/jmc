@@ -46,7 +46,7 @@ public class LockDeadlockTest {
     private static final class Interleavings {
         final Set<String> complete = new TreeSet<>();
         final Set<String> deadlocked = new TreeSet<>();
-        /** The number of complete executions in which an assumption does not hold. */
+        /** The number of executions in which only a thread whose assumption does not hold has not ended. */
         int stopped = 0;
         private final Set<String> seen = new TreeSet<>();
         private final List<String[]> threads = new ArrayList<>();
@@ -118,15 +118,13 @@ public class LockDeadlockTest {
                 explore(nextAt, next, nextHeld, nextWrites);
             }
             if (ended) {
-                complete.add(result.toString());
-                stopped +=
-                        result.entrySet().stream()
-                                        .anyMatch(
-                                                e ->
-                                                        e.getKey().startsWith("a")
-                                                                && !e.getValue().equals("0"))
-                                ? 1
-                                : 0;
+                // Main joins every thread, and one that an assumption has stopped does not end.
+                if (result.entrySet().stream()
+                        .anyMatch(e -> e.getKey().startsWith("a") && !e.getValue().equals("0"))) {
+                    stopped++;
+                } else {
+                    complete.add(result.toString());
+                }
             } else if (!moved) {
                 deadlocked.add(state);
             }
@@ -238,6 +236,25 @@ public class LockDeadlockTest {
             compare(program, policy, false);
         }
         assertTrue(withDeadlock >= 15, "programs that can deadlock: " + withDeadlock);
+    }
+
+    /** The same programs, with an assumption at a random place of one thread. */
+    @ParameterizedTest
+    @EnumSource(SchedulingPolicy.class)
+    void randomProgramsWithAnAssumption(SchedulingPolicy policy) throws Exception {
+        Random random = new Random(11);
+        int stopped = 0;
+        for (int i = 0; i < 60; i++) {
+            String[] scripts = randomProgram(random).split("\\|");
+            int thread = random.nextInt(scripts.length);
+            List<String> steps = new ArrayList<>(List.of(scripts[thread].split(" ")));
+            steps.add(random.nextInt(steps.size() + 1), "a");
+            scripts[thread] = String.join(" ", steps);
+            String program = String.join("|", scripts);
+            stopped += new Interleavings(List.of(scripts)).stopped > 0 ? 1 : 0;
+            compare(program, policy, false);
+        }
+        assertTrue(stopped >= 10, "programs in which the assumption can fail: " + stopped);
     }
 
     private static String randomProgram(Random random) {

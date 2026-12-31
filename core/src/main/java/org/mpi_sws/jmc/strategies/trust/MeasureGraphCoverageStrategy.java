@@ -350,6 +350,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
     }
 
     @Override
+    public boolean endsExecutionAtDeadlock() {
+        return schedulingStrategy.endsExecutionAtDeadlock();
+    }
+
+    @Override
     public boolean endedInDeadlock() {
         return schedulingStrategy.endedInDeadlock();
     }

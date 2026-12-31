@@ -19,6 +19,7 @@ import org.mpi_sws.jmc.strategies.mp.AssertionSummariser;
 import org.mpi_sws.jmc.strategies.mp.CallMarks;
 import org.mpi_sws.jmc.strategies.mp.MpRandomSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
+import org.mpi_sws.jmc.strategies.must.MustStrategy;
 import org.mpi_sws.jmc.strategies.trust.MeasureGraphCoverageStrategy;
 
 import java.util.ArrayList;
@@ -607,10 +608,9 @@ public final class MpThread extends Thread {
             return;
         }
         if (JmcRuntime.isPastItsEnd() && JmcRuntime.errorOfTheVirtualMachine(failure) == null
-                && underMpRandom()) {
+                && stopsAtAssumptions()) {
             // JMC stopped the process, and its code went on: it caught the stop, or its clean-up threw something else.
-            // In the program it waits for ever, and so does its awaiter. mp-state stops the awaiter itself. Under must the
-            // await returns, and the next operation of the awaiter is refused.
+            // In the program it waits for ever, and so does its awaiter. mp-state stops the awaiter itself.
             endedBlocked = true;
         }
         JmcRuntimeEvent finish =
@@ -667,12 +667,16 @@ public final class MpThread extends Thread {
         }
     }
 
-    private static boolean underMpRandom() {
+    /**
+     * Whether the strategy keeps a process at a failed {@code JmcAssume.assume} as at a failed {@code
+     * MpProcess.assume}. Not for programs.
+     */
+    public static boolean stopsAtAssumptions() {
         SchedulingStrategy strategy = JmcRuntime.strategy();
         if (strategy instanceof MeasureGraphCoverageStrategy coverage) {
             strategy = coverage.measured();
         }
-        return strategy instanceof MpRandomSchedulingStrategy;
+        return strategy instanceof MpRandomSchedulingStrategy || strategy instanceof MustStrategy;
     }
 
     /**
