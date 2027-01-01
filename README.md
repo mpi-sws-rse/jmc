@@ -663,6 +663,10 @@ The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes
 
 The module `spark-test` checks the class `BlockInfoManager` of Apache Spark 4.3.0. JMC finds that a task can get a lock on a block that another task has just removed. The same tests pass with a repaired copy of the class. Start them with `./gradlew --continue :spark-test:testLockRace`, which downloads Spark's jars. `build` and `test` do not download them.
 
+#### Example: classes of published libraries
+
+The module `library-test` has small programs on unmodified classes of Logback, Failsafe, Metrics, Commons Pool and log4j 1.2. JMC finds the known errors of four of these libraries; for the other programs the tests check the number of executions and their outcomes. It also has small programs on threads, locks and atomics, and the tests compare what JMC sees with the results that Java allows. Start them with `./gradlew :library-test:testLibraries`, which downloads the libraries' jars. `build` and `test` do not download them.
+
 ## Documentation
 
 - [docs/must-api.md](docs/must-api.md), [docs/conformance.md](docs/conformance.md), [docs/modelling.md](docs/modelling.md), [docs/agent-quickref.md](docs/agent-quickref.md): message-passing programs and conformance checking.

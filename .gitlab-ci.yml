@@ -149,6 +149,24 @@ spark-test:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
+library-test:
+  # Small programs on classes of published libraries (module library-test), each with its known result: an error of the
+  # library that JMC has to find, or the number of executions of a complete search. Some small programs on the JDK are
+  # there as well. Only this job downloads the jars.
+  stage: test
+  timeout: 1h
+  script:
+    - ./gradlew --no-daemon --continue :library-test:testLibraries
+  artifacts:
+    when: always
+    paths:
+      - library-test/build/test-results
+    reports:
+      junit: library-test/build/test-results/testLibraries/TEST-*.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
 publish:
   # A release: runs only on a version tag (v0.3.0, ...), after the test stage. Uploads the signed bundle to the
   # Central Portal as a USER_MANAGED deployment; it is published from the Portal's web interface.
