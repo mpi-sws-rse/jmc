@@ -557,16 +557,28 @@ There are two remedies:
   not instrumented, keep their values from one execution to the next; a check that uses one of an enum that can change
   ends with "not supported" (see the paragraph on enums). A check also ends with "not supported" once a class outside
   the instrumented packages has been loaded that reads or writes a static field of a class inside them: that access
-  would not initialise the class. The message names the class; have it instrumented too. The JVM does not show the
+  would not initialise the class. The message names the class; have it instrumented too. The same holds once a class
+  outside the instrumented packages has been loaded that extends a class inside them with a static initialiser or a
+  static field that is no constant, whether or not the program uses it: its code could run before that superclass is
+  initialised, or without initialising it. A superclass inside the packages whose class file cannot be read counts.
+  This also ends checks of correct programs, mainly of three kinds, because the agent cannot tell them from the wrong
+  ones. With `com.example.Base` instrumented and holding a static counter, and `lib.Plugin extends Base` not
+  instrumented: a program that only loads `lib.Plugin`, for example by `Plugin.class.getName()`, and never uses it; a
+  program in which instrumented code always makes the first use, `new Plugin()` in your own class; and a program in
+  which the library itself runs `new Plugin()` where `Plugin` has no static state and its constructor does nothing
+  before it calls `super()`. In all three, have `lib.Plugin` instrumented too. The JVM does not show the
   agent a class that is loaded while another class is being loaded. Such a class ends the check as well if it is
   inside the instrumented packages, or if it is outside them and a class loader of the program defines it or it has no
   class file; the message says so, and loading the class before the check starts avoids it, unless the program makes a
-  new class loader in every execution. One on the class path is read then and refused only for such an access; classes
-  that Java generates for reflection, proxies and lambdas are left out. Not noticed: an access by reflection, a method
-  handle or a `VarHandle` from a class outside the packages; an access to a static field of a class inside them that has
-  a finalizer or is marked `@JmcIgnoreInstrumentation`; an access from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm`
-  that the agent was not shown; and, if no packages are named, a class inside the default scope that was loaded
-  without being shown to the agent.
+  new class loader in every execution. One on the class path is read then and refused only for such an access or such a superclass; classes
+  that Java generates for reflection, proxies and lambdas are left out. Not noticed, and then the value can be
+  wrong without a message: a use by reflection, by a method or variable handle or by `Class.forName` from a class
+  outside the packages; `new Base(argument)` in a class outside the packages, where the argument reads what the
+  initialiser of `Base` writes; a read or write, from outside the packages, of a static field of a class inside them
+  that has a finalizer or is marked `@JmcIgnoreInstrumentation` and extends a class whose initialiser JMC runs; a
+  hidden class that extends a class inside them; an access from a class of the packages `org.apache.logging.log4j` or
+  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class inside the default scope
+  that was loaded without being shown to the agent.
 
 Avoid two classes of one name from different class loaders in one JVM, for example a test that loads the program with
 a loader of its own while another copy is on the class path. Without `jmcManagedStatics=on`, JMC gives the static
@@ -819,40 +831,31 @@ inside an initialiser that the JVM runs once, so the JVM takes that enum or clas
 JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with
 "not supported".
 
-Two cases give a wrong value with `jmcManagedStatics=on` only. In the first, code that JMC does not instrument is the
-first to use an instrumented class, for example through a static method of a subclass that is not instrumented, or in an
-argument that the constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of
-the program that JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen
-under `random`, `pct`, `fair-pct` and `trust`; `trust` refuses some of these programs. Instrument such subclasses too.
-Without the option, `random`, `pct` and `fair-pct` gave Java's values for programs of this kind with two threads. `trust`
-gave no wrong value, but most of its checks did not end, or ended as no result about the program.
+With `jmcManagedStatics=on`, code that JMC does not instrument can be the first to use an instrumented class in an
+execution. The initialiser then runs at the next step of the program that JMC sees, or not at all, and code that reads
+the fields before that gets the value from before the initialiser.
 
-In the second case, the subclass that is not instrumented also has a static initialiser of its own; a static field
-with a computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole
-check, and what it writes too. Each of these is enough:
+Where that code belongs to a subclass that is not instrumented, the check ends with "not supported" once the subclass
+is loaded, and the message names the subclass and the class it extends. This holds for a static method of the subclass,
+for an argument that its constructor computes for `super(...)`, and for a subclass with a static initialiser of its own;
+it also ends checks of programs that use the subclass correctly, see the paragraph on the option above. Instrument such
+subclasses too. With the option, programs of this kind then got Java's values where the library calls a static method of
+the subclass or creates an object, and for a method reference to a static method of the subclass; `trust` refused the
+program with two threads that are the first to use the subclass. If a library class reads a static field of the
+subclass, the check ends with "not supported"; the message names the library class and asks to instrument it as well.
+Do not use the option for a program with such a subclass that you cannot instrument. Without the option, `random`,
+`pct` and `fair-pct` gave Java's values for programs of this kind; with two threads that are the first to use the
+subclass, `trust` without the option gave no wrong value, but most of its checks did not end, or ended as no result
+about the program.
 
-- code that is not instrumented reads a static field of the subclass, calls a static method of it or creates an object;
-- a method reference in instrumented code names a static method of the subclass;
-- the subclass was used before the check, or in an earlier check of the same JVM.
-
-Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without `jmcManagedStatics=on`,
-`random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where main alone uses the
-subclass. With two threads that are the first to use it, `trust` without the option did not end, or ended as not completed.
-
-Instrument such subclasses too. With the option, programs of the same kind then got Java's values where the library calls
-a static method of the subclass or creates an object, and for the method reference; `trust` refused the program with two
-threads that are the first to use the subclass. If a library class reads a static field of the subclass, the check ends
-with "not supported"; the message names the library class and asks to instrument it as well. Do not use the option for a
-program with such a subclass that you cannot instrument.
-
-The first case also occurs without a subclass, if code that is not instrumented reads a static field of the class
-through `java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class with
-`Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and undoes
-it. Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's values.
-Calling a static method or a constructor by reflection, or a static method by a method handle, gave Java's values with
-the option. Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and a field
-read through a method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented code
-without the option.
+Without a subclass a wrong value remains, without a message, if code that is not instrumented reads a static field of
+the class through `java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class
+with `Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and
+undoes it. Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's
+values. Calling a static method or a constructor by reflection, or a static method by a method handle, gave Java's
+values with the option. Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and
+a field read through a method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented
+code without the option.
 
 Two more uses in code that is not instrumented give a wrong value with the option, without a subclass:
 
@@ -865,9 +868,9 @@ Two more uses in code that is not instrumented give a wrong value with the optio
 Seen in every check of small programs under the four strategies. Java's values came with `jmcManagedStatics=off`, and
 also with the option when the code that makes the use was instrumented too.
 
-JMC does not reliably notice any of these uses. With the option it prints one general warning at the start of every
-check and replay, whether the program has such a use or not. If you cannot instrument the code or the subclass, do not
-use the option for that program.
+JMC does not notice these uses without a subclass. With the option it prints one general warning at the start of every
+check and replay, whether the program has such a use or not. If you cannot instrument the code, do not use the option
+for that program.
 
 ## Visualizing the execution graphs
 

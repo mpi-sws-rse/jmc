@@ -32,11 +32,14 @@ public final class OneCheck {
 
     /** What a check with managed static initialisation does not see. */
     private static final String UNSEEN_INITIALISER =
-            "With jmcManagedStatics=on, a check can miss the static initialiser of an instrumented class, or run it too"
-                    + " late, and give a wrong result without a further message: if a class that is not instrumented"
-                    + " extends it and has a static initialiser of its own (a static field with a computed value is"
-                    + " enough), or if code that is not instrumented is the first to use it. Instrument that subclass"
-                    + " or that code too, or leave the option out. The user guide says more.";
+            "With jmcManagedStatics=on, a check can miss the static initialiser of an"
+                    + " instrumented class, or run it too late, and give a wrong result without a"
+                    + " further message: if code that is not instrumented is the first to use the"
+                    + " class by reflection, a method or variable handle or Class.forName, creates"
+                    + " an object of it with an argument that reads what the initialiser writes,"
+                    + " or reads a static field of a subclass that has a finalizer or is marked to"
+                    + " be ignored. Instrument that code too, or leave the option out. The user"
+                    + " guide says more.";
 
     /** How long the first check waits for an earlier one, in milliseconds; the default is 10 s. */
     private static final long WAIT_MILLIS =
