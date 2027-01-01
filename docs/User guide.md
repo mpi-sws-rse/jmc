@@ -278,6 +278,11 @@ Both answers hold only under premises.
   class that the agent rewrites, JMC sees the read and refuses the run, except with
   `instrumentationLevel=sync_points_only`. In a class that the agent does not rewrite, and in a run without the agent,
   it does not see it, and "PROVED" or SAFE can be wrong.
+- **No static initialiser calls the message-passing API, and no static state takes anything from one execution to the
+  next.** The JVM runs a static initialiser only once, but JMC runs many executions in one JVM. Without the agent JMC
+  does not check this: SAFE, UNSAFE and the answer of the check of the declarations can be wrong for a program that does
+  either, and the answers of an obligation for a program whose static state takes something along. With the agent, the
+  answers of an obligation can still be wrong if the classes that hold or change this state are not instrumented.
 - **With or without the agent.** `ObligationRunner` runs both ways. A cutoff run gives SAFE or UNSAFE only without the
   agent; with it the answer is UNKNOWN(ISOLATION_RUN) instead. "PROVED" does not say whether the agent was there, and SAFE
   does not say that it was absent.
@@ -603,6 +608,10 @@ initialiser has steps. It changes the result only if what the initialiser comput
 or on what other threads have done before; an enum with plain constants is not concerned. If the initialiser of a class
 outside the packages starts a thread, `random` and `pct` can hang too. If the class is loaded before the check, neither
 happens, but the check then says nothing about which thread initialises it.
+
+With the agent, a check under `must`, `mp-random` or `mp-state` can pass wrongly if the static initialiser of an enum
+or an interface leaves work for later, such as a task in a queue, or, under `mp-random`, if that of an enum starts a
+thread or a pool that calls the message-passing API: the work is there only in the first execution.
 
 Two more uses of static initialisers end a check with "not supported":
 
