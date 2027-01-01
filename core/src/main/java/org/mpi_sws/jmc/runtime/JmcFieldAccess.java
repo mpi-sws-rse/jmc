@@ -69,6 +69,10 @@ public final class JmcFieldAccess {
             OutsideStatics.read(value, owner(field), field.getName());
         }
         if (Modifier.isFinal(field.getModifiers())) {
+            if (Modifier.isStatic(field.getModifiers())) {
+                StaticInitOrder.randomNumbersUsed(
+                        owner(field), field.getName(), field.getType().descriptorString(), false);
+            }
             return value;
         }
         JmcRuntimeUtils.readEventWithoutYield(

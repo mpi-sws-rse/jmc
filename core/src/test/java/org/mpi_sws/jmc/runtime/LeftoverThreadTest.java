@@ -423,16 +423,19 @@ class LeftoverThreadTest {
 
     /** A class registered by no one else. */
     static final class RegisteredByNoOne {
+        /** The agent would add it. */
+        static void $staticInitExplicit() {}
     }
 
     @Test
     @Timeout(120)
-    void staticInitRegistrationEnds() {
+    void staticInitRegistrationDoesNotEndTheInitializer() {
         Scenario s = new Scenario();
         s.action = () -> JmcRuntimeUtils.registerStaticInitializedClass(RegisteredByNoOne.class);
         s.run();
-        assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
-        assertFalse(JmcRuntimeUtils.isStaticInitRegisteredForTest(RegisteredByNoOne.class));
+        // The initializer makes this call last: if it threw, the class would be lost.
+        assertRec(s, "woken LeftoverThreadExit", "action returned");
+        assertTrue(JmcRuntimeUtils.isStaticInitRegisteredForTest(RegisteredByNoOne.class));
     }
 
     /** Set by the static initialiser of {@link InitialisedByNoOne}. */
@@ -452,12 +455,12 @@ class LeftoverThreadTest {
 
     @Test
     @Timeout(120)
-    void staticExecutorRegistrationEndsBeforeTheClassIsInitialised() {
+    void staticExecutorRegistrationReturnsWithoutInitialisingTheClass() {
         Scenario s = new Scenario();
         s.action = () -> JmcRuntimeUtils.registerStaticExecutorField(
                 LeftoverThreadTest.class.getName() + "$InitialisedByNoOne", "FIELD");
         s.run();
-        assertRec(s, "woken LeftoverThreadExit", "action LeftoverThreadExit");
+        assertRec(s, "woken LeftoverThreadExit", "action returned");
         assertFalse(InitFlag.ran, "the class initialiser ran on the leftover thread");
     }
 

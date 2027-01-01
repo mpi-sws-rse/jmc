@@ -2,9 +2,7 @@ package org.mpi_sws.jmc.integrations.junit5.engine;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -14,7 +12,6 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 import org.mpi_sws.jmc.runtime.HaltTaskException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -32,10 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * JmcModelChecker.check} reports {@code totalIterations = N} for {@code random}); every call sees
  * {@code this == receiver} and runs on main task 1; no constructor of the receiver's class runs, so
  * a class with no no-arg constructor works; a static method runs with a {@code null} receiver.
- * {@code executeReplay} runs exactly one iteration ({@code JmcModelChecker.replay}) with the same
- * receiver, and wraps every reflective failure: a {@code HaltTaskException} from the body escapes
- * as {@code RuntimeException(InvocationTargetException(HaltTaskException))}, since {@code replay()}
- * does not catch {@code RuntimeException}.
+ * {@code executeReplay} does the same with the same receiver: {@code random} does not read the stored
+ * schedule, so the check runs again. A {@code HaltTaskException} from the body ends the iteration.
  *
  * <p>The construction counter is a static {@link AtomicInteger}, the only way a constructor of
  * another instance can report. This module's tests run without the bytecode agent, so the runtime
@@ -43,7 +38,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 class JmcTestExecutorCompatTest {
 
-    /** Iterations of every checked run; replay always runs one. */
+    /** Iterations of every checked run. */
     private static final int ITERATIONS = 4;
 
     /** Constructions of {@link Receiver} and {@link NoNoArg} (any constructor). */
@@ -234,8 +229,8 @@ class JmcTestExecutorCompatTest {
     // ------------------------------------------------------------------------ executeReplay
 
     /**
-     * {@code executeReplay} runs exactly one iteration on the passed receiver itself (identity), on
-     * main task 1, and constructs nothing.
+     * {@code executeReplay} runs every iteration on the passed receiver itself (identity), on main task 1,
+     * and constructs nothing.
      */
     @Test
     void executeReplayUsesTheSameReceiverAndConstructsNothing() throws Exception {
@@ -244,15 +239,17 @@ class JmcTestExecutorCompatTest {
 
         JmcTestExecutor.executeReplay(Receiver.class.getMethod("body"), r, config());
 
-        assertEquals(1, r.seen.size(), "replay runs exactly one iteration");
-        assertSame(r, r.seen.get(0), "the replayed receiver is the passed object (identity)");
-        assertEquals(Long.valueOf(1L), r.tasks.get(0), "on main task 1");
+        assertEquals(ITERATIONS, r.seen.size(), "the check runs again");
+        for (int i = 0; i < ITERATIONS; i++) {
+            assertSame(r, r.seen.get(i), "the replayed receiver is the passed object (identity)");
+            assertEquals(Long.valueOf(1L), r.tasks.get(i), "on main task 1");
+        }
         assertEquals(1, CONSTRUCTIONS.get(), "no constructor of the receiver's class ran");
     }
 
     /**
-     * {@code executeReplay} with a {@code null} receiver runs a static body exactly once on main task
-     * 1 and constructs nothing.
+     * {@code executeReplay} with a {@code null} receiver runs a static body once per iteration on main
+     * task 1 and constructs nothing.
      */
     @Test
     void executeReplayRunsAStaticMethodWithANullReceiver() throws Exception {
@@ -262,8 +259,8 @@ class JmcTestExecutorCompatTest {
 
         JmcTestExecutor.executeReplay(Receiver.class.getMethod("staticBody"), null, config());
 
-        assertEquals(1, STATIC_RUNS.get(), "replay runs exactly one iteration");
-        assertEquals(Long.valueOf(1L), STATIC_TASKS.get(0), "on main task 1");
+        assertEquals(ITERATIONS, STATIC_RUNS.get(), "the check runs again");
+        assertEquals(java.util.Set.of(1L), java.util.Set.copyOf(STATIC_TASKS), "on main task 1");
         assertEquals(0, CONSTRUCTIONS.get(), "nothing constructed for a static method");
     }
 
@@ -300,19 +297,15 @@ class JmcTestExecutorCompatTest {
         }
     }
 
-    /** Replay wraps every reflective failure, a halt from the body too. */
+    /** A halt from the body is no failure of a replay. */
     @Test
-    void executeReplayWrapsAHaltTaskException() throws Exception {
+    void executeReplayPassesOnAHaltTaskException() throws Exception {
         CONSTRUCTIONS.set(0);
         Receiver r = new Receiver(7);
 
-        RuntimeException e = assertThrows(RuntimeException.class,
-                () -> JmcTestExecutor.executeReplay(Receiver.class.getMethod("halting"), r, config()));
+        JmcTestExecutor.executeReplay(Receiver.class.getMethod("halting"), r, config());
 
-        assertEquals(RuntimeException.class, e.getClass(), "a plain RuntimeException wrapper");
-        assertInstanceOf(InvocationTargetException.class, e.getCause());
-        assertInstanceOf(HaltTaskException.class, e.getCause().getCause());
-        assertEquals(1, r.seen.size());
+        assertEquals(ITERATIONS, r.seen.size());
         assertSame(r, r.seen.get(0));
         assertEquals(1, CONSTRUCTIONS.get());
     }

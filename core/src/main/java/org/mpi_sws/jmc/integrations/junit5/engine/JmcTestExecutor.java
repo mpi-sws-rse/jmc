@@ -66,7 +66,7 @@ public class JmcTestExecutor {
             throws JmcCheckerException {
         LOGGER.info("JmcTestExecutor Executing test: {}", testMethod.getName());
         JmcModelChecker checker = new JmcModelChecker(config);
-        return checker.check(perIterationTarget(testMethod, instanceSource, true));
+        return checker.check(perIterationTarget(testMethod, instanceSource));
     }
 
     /**
@@ -90,15 +90,18 @@ public class JmcTestExecutor {
      * Replays a previously executed JMC test method to verify its behavior against recorded traces.
      *
      * <p>Like {@link #executeWithInstanceSource}, it builds a {@link JmcModelChecker} and a target
-     * from {@link #perIterationTarget}, but runs {@code checker.replay(target)} instead of {@code
+     * from {@link #perIterationTarget}, but runs {@code checker.replayOrFail(target)} instead of {@code
      * check}. The receiver is obtained inside the replayed iteration, exactly as in {@link
      * #executeWithInstanceSource}, so a replayed run emits the same constructor events as the
      * checked run that recorded it. Invoked by {@link
      * org.mpi_sws.jmc.integrations.junit5.descriptors.JmcMethodTestDescriptor#execute()} for
      * methods annotated with {@code @JmcReplay}.
      *
+     * <p>Under a strategy that does not read the stored schedule, such as {@code random}, the whole check runs again:
+     * with the same seed it finds the same failure.
+     *
      * @param testMethod The test method to replay.
-     * @param instanceSource Supplies the receiver, called once (replay runs one iteration).
+     * @param instanceSource Supplies the receiver, called once per iteration.
      * @param config The configuration for the JMC checker.
      * @throws JmcCheckerException If an error occurs during replaying the test method.
      */
@@ -106,7 +109,13 @@ public class JmcTestExecutor {
             Method testMethod, InstanceSource instanceSource, JmcCheckerConfiguration config)
             throws JmcCheckerException {
         JmcModelChecker checker = new JmcModelChecker(config);
-        checker.replay(perIterationTarget(testMethod, instanceSource, false));
+        if (checker.followsStoredSchedule()) {
+            checker.replayOrFail(perIterationTarget(testMethod, instanceSource));
+        } else {
+            LOGGER.info("The strategy does not read the stored schedule: the whole check runs again");
+            checker.check(perIterationTarget(testMethod, instanceSource));
+            LOGGER.warn("The replay ended without a failure: the check has found none in the executions that ran");
+        }
     }
 
     /**
@@ -117,19 +126,16 @@ public class JmcTestExecutor {
      * JmcRuntime.initIteration}: when the source constructs, the constructor's instrumented field
      * writes are events of the main task, as in a program that executes {@code new T().m()}.
      *
-     * <p>A reflective failure of either step is mapped as follows. If {@code unwrapControlFlow} is
-     * set and the cause is a {@link HaltTaskException} or a {@link HaltExecutionException}, the
-     * cause itself is rethrown (check only). Any other failure is wrapped in a {@link
-     * RuntimeException}; so a replay fails on an assertion that fails in the constructor or the
-     * method, where the checker would only log a bare {@link AssertionError}.
+     * <p>A reflective failure of either step is mapped as follows. If the cause is a {@link
+     * HaltTaskException} or a {@link HaltExecutionException}, the cause itself is rethrown. Any
+     * other failure is wrapped in a {@link RuntimeException}.
      *
      * @param testMethod the test method
      * @param instanceSource supplies the receiver on every invocation
-     * @param unwrapControlFlow whether to rethrow JMC control-flow exceptions unwrapped
      * @return the per-iteration target
      */
     private static JmcTestTarget perIterationTarget(
-            Method testMethod, InstanceSource instanceSource, boolean unwrapControlFlow) {
+            Method testMethod, InstanceSource instanceSource) {
         return new JmcFunctionalTestTarget(
                 testMethod.getName(),
                 () -> {
@@ -140,9 +146,8 @@ public class JmcTestExecutor {
                             | InstantiationException
                             | InvocationTargetException e) {
                         Throwable cause = e.getCause();
-                        if (unwrapControlFlow
-                                && (cause instanceof HaltTaskException
-                                        || cause instanceof HaltExecutionException)) {
+                        if (cause instanceof HaltTaskException
+                                || cause instanceof HaltExecutionException) {
                             // JMC control flow raised inside the constructor or the test body: a
                             // halted or blocked main task, a re-execution request, or a strategy
                             // error. Rethrow it unwrapped so that JmcModelChecker.check

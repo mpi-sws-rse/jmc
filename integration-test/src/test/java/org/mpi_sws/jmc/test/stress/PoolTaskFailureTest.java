@@ -120,17 +120,12 @@ public class PoolTaskFailureTest {
         pool.awaitTermination(1, TimeUnit.MINUTES);
     }
 
-    /** The only worker is taken, so the failing task cannot run. */
-    @JmcCheck
-    @JmcCheckConfiguration(numIterations = 100, strategy = "random", seed = 1)
-    public void noWorkerAfterAHaltedTask() throws Exception {
-        failAfterAHaltedTask(Executors.newFixedThreadPool(1));
-    }
-
-    @JmcCheck
-    @JmcCheckConfiguration(numIterations = 100, strategy = "random", seed = 1)
-    public void noWorkerAfterAHaltedTaskScheduledPool() throws Exception {
-        failAfterAHaltedTask(Executors.newScheduledThreadPool(1));
+    /** The only worker is taken, so the failing task cannot run, and only its time limit ends the wait of main. */
+    @Test
+    public void noWorkerAfterAHaltedTask() {
+        String text = "awaitTermination that only its time limit ends";
+        failsWith(text, "random", target(() -> failAfterAHaltedTask(Executors.newFixedThreadPool(1))));
+        failsWith(text, "random", target(() -> failAfterAHaltedTask(Executors.newScheduledThreadPool(1))));
     }
 
     /** The second worker runs the failing task. */

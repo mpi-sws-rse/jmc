@@ -22,6 +22,20 @@ public class JmtAfterEndProgram {
     /** Written only by {@link #staticWriteInFinallyOfAnotherThread}; no initializer. */
     static int s5;
 
+    /** Written only by the static initializer of {@link WritesOnce}; no initializer. */
+    static int s6;
+
+    /** Its first use is in clean-up code. */
+    static class WritesOnce {
+        static int n = 1;
+
+        static {
+            if (JmtAfterEndTest.isFirstRunOfTheInitializer()) {
+                s6 = 1;
+            }
+        }
+    }
+
     private volatile int v;
 
     private static void waitWithoutEnd() {
@@ -56,6 +70,26 @@ public class JmtAfterEndProgram {
             waitWithoutEnd();
         } finally {
             s = 1;
+        }
+    }
+
+    /** As {@link #staticWriteInFinally()}, but the static initializer of a class writes the field there. */
+    public void staticWriteOfALateInitializer() {
+        Thread t = new Thread(() -> v = 1);
+        t.start();
+        int a = v;
+        try {
+            t.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        if (s6 != 0) {
+            throw new AssertionError("read " + s6 + " from the static field, after reading " + a);
+        }
+        try {
+            waitWithoutEnd();
+        } finally {
+            WritesOnce.n++;
         }
     }
 

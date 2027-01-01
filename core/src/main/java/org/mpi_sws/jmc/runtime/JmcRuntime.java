@@ -653,8 +653,9 @@ public class JmcRuntime {
     }
 
     /**
-     * As {@link #noteStop()}, for a task that ends itself by an assumption that does not hold. Its {@code
-     * finally} blocks run in Java too, while the other tasks go on: see {@link #isPastItsEnd()}.
+     * As {@link #noteStop()}, for a task that ends itself by an assumption that does not hold. Under an estimator its
+     * {@code finally} blocks run while the other tasks go on: see {@link #isPastItsEnd()}. The other strategies keep
+     * the task at the assumption until the execution is over.
      */
     public static void noteFailedAssumption() {
         if (isStoppedByJmc()) {
@@ -668,8 +669,8 @@ public class JmcRuntime {
     /**
      * Whether the calling task runs clean-up code that Java would not run at this point: JMC has stopped the
      * task, whose wait never ends for example, or the execution has ended ({@link #hasExecutionEnded()}). What
-     * such code does is no part of an execution. It is one after a failed assumption of the task itself: the
-     * other tasks can see what the code does, and what is missing. If JMC stops the task later on, the
+     * such code does is no part of an execution. Under an estimator it is one after a failed assumption of the task
+     * itself: the other tasks can see what the code does, and what is missing. If JMC stops the task later on, the
      * assumption does not matter any more.
      *
      * @return {@code false} for a task that was not stopped, or only by its own assumption
@@ -795,8 +796,8 @@ public class JmcRuntime {
     /**
      * The error of the virtual machine, such as a stack that is too small, for which a task has ended: the throwable
      * itself, a cause of it, or one that {@code close()} has thrown and Java has suppressed. It is reported even if the
-     * task was stopped before, because it can have cut short what JMC does itself; but not while all tasks are being
-     * stopped, nor after the bound of events. Not found is one inside an exception class of the program: a class can
+     * task was stopped before, because it can have cut short what JMC does itself; but not after the bound of events.
+     * Not found is one inside an exception class of the program: a class can
      * override {@code getCause()}, and no code of the program is run here.
      *
      * @return the error, or {@code null}
@@ -1043,7 +1044,7 @@ public class JmcRuntime {
             }
             Scheduler stopping = scheduler;
             if (stopping != null
-                    && (stopping.isInStopAllMode() || stopping.boundMessage() != null)) {
+                    && (stopping.boundMessage() != null || stopping.isInStopAllMode() && ofTheJvm == null)) {
                 return text;
             }
             Throwable failure = null;
@@ -1366,6 +1367,11 @@ public class JmcRuntime {
         }
     }
 
+    /** Whether a task has ended. */
+    public static boolean hasEnded(Long taskId) {
+        return taskManager.isTaskOfStatus(taskId, TaskManager.TaskState.TERMINATED);
+    }
+
     /**
      * Updates the TaskManager to terminate the task with the given ID and yields control to the
      * scheduler to schedule other tasks.
@@ -1513,6 +1519,9 @@ public class JmcRuntime {
             // isOutside() has refused; this is for the time after the check, and for an evaluation at a reset.
             org.mpi_sws.jmc.strategies.mp.ApiCallers.noteEvaluation();
             org.mpi_sws.jmc.strategies.mp.ApiCallers.note();
+            if (Generation.isFinishingAnInitializer()) {
+                noteLateWrite(event);
+            }
             if (!PLAIN_OUTSIDE.contains(event.getType())) {
                 refuseOutside("the operation of a " + event.getType());
             }
@@ -1550,6 +1559,17 @@ public class JmcRuntime {
                 JmcRuntime.yield();
             }
             throw stop;
+        }
+    }
+
+    /** The value that a late initializer writes stays in memory, as one that other clean-up code writes. */
+    private static void noteLateWrite(JmcRuntimeEvent event) {
+        if (running && Generation.tryBeginDelivery()) {
+            try {
+                scheduler.noteWriteAfterTheEnd(event);
+            } finally {
+                Generation.endDelivery();
+            }
         }
     }
 
@@ -1706,7 +1726,11 @@ public class JmcRuntime {
      * one. Refuses nothing.
      */
     static Long taskOfCaller() {
-        return running && IN_GUARD.get() == null && !Generation.isLeftover() && JmcRefusal.isOfTheCheck() && !isPastItsEnd()
+        return running
+                        && IN_GUARD.get() == null
+                        && !Generation.isOfAnEarlierOne()
+                        && JmcRefusal.isOfTheCheck()
+                        && !isPastItsEnd()
                 ? scheduler.currentTask()
                 : null;
     }

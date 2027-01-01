@@ -523,9 +523,7 @@ public class JmcReentrantLock implements Lock {
 
     /**
      * The threads that wait at a condition of this lock, the longest wait first. For subclasses, as
-     * in the JDK. A thread that a signal has woken is not among them. For main and the threads of a
-     * pool the object is not {@code equal} to what {@code Thread.currentThread()} gives there, since
-     * each of the two makes a new one.
+     * in the JDK. A thread that a signal has woken is not among them.
      *
      * @param condition a condition of this lock
      * @return the threads, in a collection of the caller's own

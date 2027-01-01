@@ -95,7 +95,9 @@ class LifecycleBoundaryTest {
         for (String n : List.of("start", "run", "join1", "getTaskId", "failure", "newEpoch", "reportAssertion",
                 "isMpDaemon", "role", "toString", "setStaleWaitMillis",
                 // Each only reads a field. The first says no more than whether MpHarnessAccess.current() is null.
-                "runsAProcess", "staleWaitMillis")) {
+                "runsAProcess", "staleWaitMillis",
+                // Only looks at the class of the strategy.
+                "stopsAtAssumptions")) {
             thread.put(n, 1);
         }
         assertEquals(thread, publicMethods(MpThread.class));

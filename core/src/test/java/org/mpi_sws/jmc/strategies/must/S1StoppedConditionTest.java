@@ -352,35 +352,29 @@ class S1StoppedConditionTest {
         }
     }
 
-    /**
-     * JMC's rule: after a failed {@code JmcAssume} of its own the clean-up of a task belongs to the execution, since
-     * the other tasks go on and can see what it does. So the condition is refused there.
-     */
+    /** The premise after a failed {@code JmcAssume}: the clean-up of the task is no part of the execution. */
     @Test
-    void checks_afterAnAssume_refuseTheCondition() throws Exception {
+    void checks_afterAnAssume_succeed() throws Exception {
         for (String strategy : List.of("random", "pct", "trust")) {
-            String line = run(strategy, "stopped");
-            assertTrue(line.startsWith(RESULT + "FAILED, names the condition true: ")
-                    && line.endsWith("; asked true, answered 0"), line);
+            assertEquals(RESULT + "OK; asked true, answered 0", run(strategy, "stopped"), strategy);
             assertEquals(RESULT + "OK; asked false, answered 0", run(strategy, "stopped-silent"));
         }
     }
 
     /**
-     * The premise does not hold for {@code must} without cutoffs and for {@code mp-random}: they unwind a blocked
-     * process inside the iteration and keep a refusal themselves, so the check fails. This is a false error, never a
-     * false success.
+     * The premise holds for {@code must} without cutoffs and for {@code mp-random}, which unwind a blocked process
+     * inside the iteration. A condition of a process that goes on is refused.
      */
     @Test
-    void knownLimit_mustAndMpRandom_reportTheConditionOfAStoppedProcess() throws Exception {
+    void mustAndMpRandom_ignoreTheConditionOfAStoppedProcess() throws Exception {
         for (String strategy : List.of("must", "mp-random")) {
             for (String name : List.of("stopped", "deadlock")) {
-                String line = run(strategy, name);
-                assertTrue(line.startsWith(RESULT + "FAILED, names the condition true: ")
-                        && line.endsWith("; asked true, answered 0"), line);
-                // the control: without the condition the check succeeds
+                assertEquals(RESULT + "OK; asked true, answered 0", run(strategy, name), strategy + " " + name);
                 assertEquals(RESULT + "OK; asked false, answered 0", run(strategy, name + "-silent"));
             }
+            String line = run(strategy, "inside");
+            assertTrue(line.startsWith(RESULT + "FAILED, names the condition true: ")
+                    && line.endsWith("; asked true, answered 0"), line);
         }
     }
 

@@ -294,7 +294,7 @@ class S5RefusedEventTest {
 
     /**
      * JMC's rule: {@code MpProcess.assume(false)} stops the process for ever, and what it asks for in its clean-up
-     * is no part of an execution. {@code JmcAssume} differs.
+     * is no part of an execution.
      */
     @Test
     void re3_stoppedProcess_check() {

@@ -317,6 +317,7 @@ public class Scheduler {
         }
         LOGGER.debug("The next task to be stopped: {}", taskId);
         RegionProfiler.decidedStop(taskId);
+        bound.nextStop(taskId);
         setCurrentTask(taskId);
         // We must reset the stopAllMode flag before trying to stop the main (last remaining active) thread
         if (taskId == 1L && !deadlock) {
@@ -336,7 +337,11 @@ public class Scheduler {
      */
     public boolean countStep() {
         Long task = currentTask();
-        return task != null && !isInStopAllMode() && bound.countStep(task);
+        if (isInStopAllMode() || strategy.endedInDeadlock()) {
+            bound.countAfterTheStop(null);
+            return false;
+        }
+        return task != null && bound.countStep(task);
     }
 
     /** Whether the current task has to yield, because the execution has passed the bound of the events. */
@@ -358,12 +363,14 @@ public class Scheduler {
     public void updateEvent(JmcRuntimeEvent event) throws HaltTaskException {
         if (isInStopAllMode()) {
             LOGGER.debug("Event {} received while in stop all mode, ignoring.", event);
+            bound.countAfterTheStop(event.getType());
             noteWriteAfterTheEnd(event);
             return;
         }
         if (strategy.endedInDeadlock()) {
             // Main is stopped last, outside this mode.
             LOGGER.debug("Event {} received after a deadlock, ignoring.", event);
+            bound.countAfterTheStop(event.getType());
             noteWriteAfterTheEnd(event);
             return;
         }
@@ -377,7 +384,8 @@ public class Scheduler {
         }
     }
 
-    private void noteWriteAfterTheEnd(JmcRuntimeEvent event) {
+    /** Tells the strategy of a write that it does not get as an event, because the task or the execution has ended. */
+    public void noteWriteAfterTheEnd(JmcRuntimeEvent event) {
         // An update of an atomic object reports a read with the test that says whether it
         // writes, and then stores without a write event.
         if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT

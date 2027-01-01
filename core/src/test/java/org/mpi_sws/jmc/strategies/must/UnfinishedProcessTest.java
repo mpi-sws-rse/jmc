@@ -89,7 +89,7 @@ class UnfinishedProcessTest {
         }
     }
 
-    /** Main catches the exception that ends it at a failed assume, and goes on. */
+    /** Main catches the exception that ends it at a failed assume, and goes on: it spawns nothing any more. */
     @Test
     void mainGoesOnAfterItsBlock_export() {
         JmcCheckerException e = assertThrows(JmcCheckerException.class, () -> check(() -> {
@@ -100,7 +100,7 @@ class UnfinishedProcessTest {
             }
             MpProcess.spawn("p", UnfinishedProcessTest::boom);
         }, List.of("p")));
-        assertTrue(e.getMessage().contains("[m/0] had not ended"), e.getMessage());
+        assertTrue(e.getMessage().contains("declared role p was never spawned"), e.getMessage());
     }
 
     /** A process that ended before main returned need not be awaited, and one that blocked has no step left. */
