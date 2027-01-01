@@ -67,12 +67,25 @@ public class HaltedThreadRefusalTest {
         }
     }
 
-    /** The write of main after its assumption is not seen by a thread. */
+    /**
+     * The write of main after an assumption, its own or one of a removed task that main runs, is not seen by a thread.
+     * Few schedules of the random strategies would show it, so these get many executions.
+     */
     @ParameterizedTest
-    @ValueSource(strings = {"random", "pct", "fair-pct", "trust"})
-    void theCleanUpOfMainIsNotSeen(String strategy) throws Exception {
+    @CsvSource({
+        "random, false",
+        "random, true",
+        "pct, false",
+        "pct, true",
+        "fair-pct, false",
+        "fair-pct, true",
+        "trust, false",
+        "trust, true"
+    })
+    void theCleanUpOfMainIsNotSeen(String strategy, boolean inARemovedTask) throws Exception {
         isBlocked(
                 strategy,
+                1000,
                 () -> {
                     AtomicInteger x = new AtomicInteger();
                     new Thread(
@@ -82,8 +95,23 @@ public class HaltedThreadRefusalTest {
                                         }
                                     })
                             .start();
+                    Runnable task = () -> JmcAssume.assume(false);
+                    if (inARemovedTask) {
+                        ExecutorService pool = Executors.newFixedThreadPool(1);
+                        ReentrantLock lock = new ReentrantLock();
+                        lock.lock();
+                        pool.execute(
+                                () -> {
+                                    lock.lock();
+                                    lock.unlock();
+                                });
+                        pool.execute(task);
+                        List<Runnable> removed = pool.shutdownNow();
+                        lock.unlock();
+                        task = removed.get(removed.size() - 1);
+                    }
                     try {
-                        JmcAssume.assume(false);
+                        task.run();
                     } finally {
                         unlockWithoutTheLock();
                         x.set(1);
@@ -245,17 +273,26 @@ public class HaltedThreadRefusalTest {
 
     /** No execution of the program is complete, and the report names nothing that JMC could not do. */
     private static void isBlocked(String strategy, Runnable program) throws JmcCheckerException {
-        JmcModelCheckerReport report = check(strategy, program);
+        isBlocked(strategy, 20, program);
+    }
+
+    private static void isBlocked(String strategy, int iterations, Runnable program) throws JmcCheckerException {
+        JmcModelCheckerReport report = check(strategy, iterations, program);
         assertTrue(report.getBlockedIterations() > 0);
         assertEquals(report.getTotalIterations(), report.getBlockedIterations());
         assertNull(report.getIncomplete());
     }
 
-    private static JmcModelCheckerReport check(String strategy, Runnable program) throws JmcCheckerException {
+    private static void check(String strategy, Runnable program) throws JmcCheckerException {
+        check(strategy, 20, program);
+    }
+
+    private static JmcModelCheckerReport check(String strategy, int iterations, Runnable program)
+            throws JmcCheckerException {
         return new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
                                 .strategyType(strategy)
-                                .numIterations(20)
+                                .numIterations(iterations)
                                 .seed(1L)
                                 .reportPath("build/test-results/halted-refusal")
                                 .build())
