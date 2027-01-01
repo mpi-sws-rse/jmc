@@ -288,6 +288,11 @@ Both answers hold only under premises.
   class that the agent rewrites, JMC sees the read and refuses the run, except with
   `instrumentationLevel=sync_points_only`. In a class that the agent does not rewrite, and in a run without the agent,
   it does not see it, and "PROVED" or SAFE can be wrong.
+- **No static initialiser calls the message-passing API, and no static state takes anything from one execution to the
+  next.** The JVM runs a static initialiser only once, but JMC runs many executions in one JVM. Without the agent JMC
+  does not check this: SAFE, UNSAFE and the answer of the check of the declarations can be wrong for a program that does
+  either, and the answers of an obligation for a program whose static state takes something along. With the agent, the
+  answers of an obligation can still be wrong if the classes that hold or change this state are not instrumented.
 - **With or without the agent.** `ObligationRunner` runs both ways. A cutoff run gives SAFE or UNSAFE only without the
   agent; with it the answer is UNKNOWN(ISOLATION_RUN) instead. "PROVED" does not say whether the agent was there, and SAFE
   does not say that it was absent.
@@ -428,6 +433,11 @@ executions are missing, and in the first case it can also report a failure that 
   `if (r == 1) z = 1; z = 2;`.
 - A thread constructs another thread only under a condition, as in `if (r == 0) new Thread(..);`, before it constructs
   a further thread.
+- Whether a `compareAndExchange`, a `compareAndSet` or a `putIfAbsent` of a `ConcurrentHashMap` succeeds depends on a value
+  read in a data race, and that value depends in turn on what the thread writes after the call. An example is
+  `r = p; if (x.compareAndExchange(r, 5) == 1) q = 1;` while another thread runs `p = q;` and a third one `x.set(1);`
+  (`p` and `q` are plain fields, `x` is an `AtomicInteger`, all 0 at the start). With `putIfAbsent` it was seen
+  when the thread reads the same key again after the call, with `compareAndSet` also without such a read.
 
 `jmt` does not model the guarantees of Java for final fields (JLS 17.5): it can report a failure in which a thread that
 got an object in a data race reads the default value of something reached through a final field of that object,
@@ -552,8 +562,9 @@ There are two remedies:
   inside the instrumented packages, or if it is outside them and a class loader of the program defines it or it has no
   class file; the message says so, and loading the class before the check starts avoids it, unless the program makes a
   new class loader in every execution. One on the class path is read then and refused only for such an access; classes
-  that Java generates for reflection, proxies and lambdas are left out. Not noticed: an access by reflection from a
-  class outside the packages; an access from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm`
+  that Java generates for reflection, proxies and lambdas are left out. Not noticed: an access by reflection, a method
+  handle or a `VarHandle` from a class outside the packages; an access to a static field of a class inside them that has
+  a finalizer or is marked `@JmcIgnoreInstrumentation`; an access from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm`
   that the agent was not shown; and, if no packages are named, a class inside the default scope that was loaded
   without being shown to the agent.
 
@@ -573,16 +584,20 @@ the class for the first time at the same moment. The initialiser of an enum, or 
 runs once, before the check, and the check says nothing about what it does. An initialiser that creates or starts a
 thread, or gives a task to a pool, cannot run before the check.
 
-Two repairs are planned. On 6 January 2027, `trust` with `jmcManagedStatics=on` is to explore which thread initialises
-a class while the others wait. On 11 January 2027, `jmt` with the same option is to run such an initialiser again in
-every execution, in the thread that first uses the class, if no other started thread is unfinished at that point;
-otherwise the check ends with "not supported". Neither covers the initialiser of an enum, of an interface or of a
-class that is not instrumented. If it has steps inside the check, `jmt` ends with "not supported". So does `trust`
-with `jmcManagedStatics=on`, except for a class outside the instrumented packages; for such a class, and without the
-option, it can hang or end with "did not repeat an execution". Under `random`, `pct` and `fair-pct`, with and without
-the option, only the execution that uses the class first has these steps; without the option, later executions have
-those of an instrumented interface at their start. With the option, the check ends with "not supported" if such an
-initialiser inside the packages uses a class that JMC initialises in every execution.
+If two threads are the first to use a class with a static initialiser, `trust` does not explore which of them comes
+first: the check can hang, end with "not supported", or end as completed after a part of the executions. A repair in
+which `trust` with `jmcManagedStatics=on` explores which thread initialises the class while the others wait has no
+date yet. On 6 January 2027, `trust` is to end such a check with "not supported" instead of hanging, also for an enum
+or a class that is not instrumented, except in a few cases, for example if the waiting thread is a virtual one. On 11
+January 2027, `jmt` with the option is to run an initialiser again in every execution, in the thread that first uses
+the class, if no other started thread is unfinished at that point; otherwise the check ends with "not supported". The
+two repairs that run an initialiser in every execution do not cover the initialiser of an enum, of an interface or of
+a class that is not instrumented. If such an initialiser has steps inside the check, `jmt` ends with "not supported".
+So does `trust` with `jmcManagedStatics=on`, except for a class outside the instrumented packages; for such a class,
+and without the option, it can hang or end with "did not repeat an execution". Under `random`, `pct` and `fair-pct`,
+with and without the option, only the execution that uses the class first has these steps; without the option, later
+executions have those of an instrumented interface at their start. With the option, the check ends with "not
+supported" if such an initialiser inside the packages uses a class that JMC initialises in every execution.
 
 If two threads are the first to use an enum, or a class outside the instrumented packages, `trust` can run only the
 execution in which one of them initialises it, and end as completed. This holds with and without the option, and also
@@ -591,6 +606,10 @@ initialiser has steps. It changes the result only if what the initialiser comput
 or on what other threads have done before; an enum with plain constants is not concerned. If the initialiser of a class
 outside the packages starts a thread, `random` and `pct` can hang too. If the class is loaded before the check, neither
 happens, but the check then says nothing about which thread initialises it.
+
+With the agent, a check under `must`, `mp-random` or `mp-state` can pass wrongly if the static initialiser of an enum
+or an interface leaves work for later, such as a task in a queue, or, under `mp-random`, if that of an enum starts a
+thread or a pool that calls the message-passing API: the work is there only in the first execution.
 
 Two more uses of static initialisers end a check with "not supported":
 
@@ -799,6 +818,56 @@ supported: "class ... is used by a static initializer that runs once, not in eve
 inside an initialiser that the JVM runs once, so the JVM takes that enum or class as failed: a later check in the same
 JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with
 "not supported".
+
+Two cases give a wrong value with `jmcManagedStatics=on` only. In the first, code that JMC does not instrument is the
+first to use an instrumented class, for example through a static method of a subclass that is not instrumented, or in an
+argument that the constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of
+the program that JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen
+under `random`, `pct`, `fair-pct` and `trust`; `trust` refuses some of these programs. Instrument such subclasses too.
+Without the option, `random`, `pct` and `fair-pct` gave Java's values for programs of this kind with two threads. `trust`
+gave no wrong value, but most of its checks did not end, or ended as no result about the program.
+
+In the second case, the subclass that is not instrumented also has a static initialiser of its own; a static field
+with a computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole
+check, and what it writes too. Each of these is enough:
+
+- code that is not instrumented reads a static field of the subclass, calls a static method of it or creates an object;
+- a method reference in instrumented code names a static method of the subclass;
+- the subclass was used before the check, or in an earlier check of the same JVM.
+
+Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without `jmcManagedStatics=on`,
+`random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where main alone uses the
+subclass. With two threads that are the first to use it, `trust` without the option did not end, or ended as not completed.
+
+Instrument such subclasses too. With the option, programs of the same kind then got Java's values where the library calls
+a static method of the subclass or creates an object, and for the method reference; `trust` refused the program with two
+threads that are the first to use the subclass. If a library class reads a static field of the subclass, the check ends
+with "not supported"; the message names the library class and asks to instrument it as well. Do not use the option for a
+program with such a subclass that you cannot instrument.
+
+The first case also occurs without a subclass, if code that is not instrumented reads a static field of the class
+through `java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class with
+`Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and undoes
+it. Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's values.
+Calling a static method or a constructor by reflection, or a static method by a method handle, gave Java's values with
+the option. Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and a field
+read through a method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented code
+without the option.
+
+Two more uses in code that is not instrumented give a wrong value with the option, without a subclass:
+
+- `new Base(argument)`, if the argument reads what the initialiser of `Base` writes: Java initialises `Base` before it
+  computes the argument, JMC only after it;
+- a read of a static field of a class inside the instrumented packages that has a finalizer or is marked
+  `@JmcIgnoreInstrumentation`, and that extends a class with a static initialiser: what the initialiser of the upper
+  class writes is missing.
+
+Seen in every check of small programs under the four strategies. Java's values came with `jmcManagedStatics=off`, and
+also with the option when the code that makes the use was instrumented too.
+
+JMC does not reliably notice any of these uses. With the option it prints one general warning at the start of every
+check and replay, whether the program has such a use or not. If you cannot instrument the code or the subclass, do not
+use the option for that program.
 
 ## Visualizing the execution graphs
 
