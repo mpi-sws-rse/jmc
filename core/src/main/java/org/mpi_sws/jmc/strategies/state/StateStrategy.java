@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.mpi_sws.jmc.api.mp.MpThread;
 import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
+import org.mpi_sws.jmc.mp.Premise;
 import org.mpi_sws.jmc.mp.consistency.TaskClocks;
 import org.mpi_sws.jmc.mp.consistency.VectorClock;
 import org.mpi_sws.jmc.mp.events.Annotation;
@@ -141,8 +142,9 @@ import java.util.function.Predicate;
  *
  * <p>Limitation: a task is ended by an exception thrown from its request, or from any other event of the
  * API (a send, for one) while the iteration is being ended. A task that catches every exception around
- * such a call in a loop and calls again is stopped again each time, without a bound, and the iteration does
- * not end. A program must let that exception pass.
+ * such a call in a loop and calls again is stopped again each time, until the execution has more events than
+ * the check allows ({@code maxEvents}); without that bound the iteration does not end. A program must let that
+ * exception pass.
  *
  * <p><b>Lifecycle rules.</b> When main finishes, every process that is not a daemon must have been
  * awaited, by main or by a process main awaited (and so on); a process that merely happens to have
@@ -421,6 +423,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
     /** The number of iterations that ended in a blocked terminal state. */
     private int blockedIterations;
 
+    /**
+     * The number of iterations that ended in a complete terminal state. The other iterations, neither completed
+     * nor blocked, stopped at a state visited before or at a limit.
+     */
+    private int completedIterations;
+
     /** Main has ended the check itself: the search was stopped there, and the log says so. */
     private boolean endedByProgram;
 
@@ -455,6 +463,16 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
 
     /** Tells when the heap is nearly full of what the search remembers; looked at between iterations. */
     private HeapWatch heap = HeapWatch.ofJvm();
+
+    @Override
+    public String premise() {
+        return Premise.NOTHING_SHARED;
+    }
+
+    @Override
+    public boolean watchesTheHeap() {
+        return true;
+    }
 
     /** Whether the search was stopped because the heap was nearly full. Never reset. */
     private boolean heapFull;
@@ -975,6 +993,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 blockedGraphs.clear();
                 terminalBlockedByKey.clear();
                 blockedIterations = 0;
+                completedIterations = 0;
             } else if (search.status() == Search.Status.RUNNING) {
                 if (!searchClosed) {
                     // Main ended the iteration by a path the strategy did not see as a state.
@@ -990,9 +1009,12 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                     }
                     if (terminalReached && terminalBlocked) {
                         blockedIterations++;
-                        if (report != null) {
-                            report.setBlockedIterations(blockedIterations);
-                        }
+                    } else if (terminalReached) {
+                        completedIterations++;
+                    }
+                    if (report != null) {
+                        report.setBlockedIterations(blockedIterations);
+                        report.setCompletedIterations(completedIterations);
                     }
                     // Backtracks: the next iteration takes the next open decision.
                     search.endIteration();
@@ -1025,6 +1047,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
             return;
         }
         report.setBlockedIterations(blockedIterations);
+        report.setCompletedIterations(completedIterations);
         logOutcome();
         if (mainMessagePending) {
             mainMessagePending = false;
@@ -1752,9 +1775,7 @@ public class StateStrategy extends TrackActiveTasksStrategy implements MpAwareSt
                 }
             }
             case JOIN_COMPLETE_EVENT -> awaiting.remove(task);
-            case START_EVENT ->
-            {
-            }
+            // START_EVENT too: a process started by the code of a halted one is stopped before its body runs.
             default -> throw HaltTaskException.blocked(task);
         }
     }

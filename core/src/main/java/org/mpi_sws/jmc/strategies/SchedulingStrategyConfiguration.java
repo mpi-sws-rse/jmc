@@ -12,7 +12,7 @@ import org.mpi_sws.jmc.strategies.trust.TrustStrategy;
  * flexible and readable configuration of scheduling strategies.
  */
 public class SchedulingStrategyConfiguration {
-    /** Seed for the strategy's random number generator (may be {@code null} for a random seed). */
+    /** Seed for the strategy's random number generator. */
     private Long seed;
     /** Scheduling policy used by the {@code trust} strategy family. */
     private TrustStrategy.SchedulingPolicy trustSchedulingPolicy;

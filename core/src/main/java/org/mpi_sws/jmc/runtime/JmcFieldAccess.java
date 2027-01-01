@@ -51,7 +51,8 @@ public final class JmcFieldAccess {
 
     /**
      * Reports the read of a field that is not final, and yields. Outside a check it does nothing. Refuses the
-     * read of a static field that code outside a check has used, see {@link OutsideStatics}.
+     * read of a static field that code outside a check has used, see {@link OutsideStatics}, and of a field that is
+     * state of an enum, see {@link JmcRefusal#enumFieldRead}.
      *
      * @param value what the call returned, boxed if primitive
      * @param field the field
@@ -62,6 +63,7 @@ public final class JmcFieldAccess {
         if (!JmcRefusal.inACheck()) {
             return value;
         }
+        JmcRefusal.enumFieldRead(field, value);
         if (Modifier.isStatic(field.getModifiers()) && !field.getType().isPrimitive()) {
             // Also for a final field, as with a field instruction: a set-up can have changed the object.
             OutsideStatics.read(value, owner(field), field.getName());
@@ -96,13 +98,14 @@ public final class JmcFieldAccess {
     }
 
     /**
-     * Reports the write of a field of an object, without a yield.
+     * Reports the write of a field of an object, without a yield. Refuses the write of a field of an enum.
      *
      * @param field the field
      * @param object the object
      * @param value the value the call gets, boxed if primitive
      */
     public static void beforeWrite(Field field, Object object, Object value) {
+        JmcRefusal.enumFieldWritten(field);
         report(field, object, value);
     }
 
@@ -134,7 +137,7 @@ public final class JmcFieldAccess {
 
     /**
      * Reports the write of a static field, and yields. Outside a check it does nothing. Refuses the write of a final field, which
-     * reflection can do after {@code setAccessible}.
+     * reflection can do after {@code setAccessible}, and of a field of an enum.
      *
      * @param field the field
      * @param object the object the call got; not used if the field is static
@@ -144,6 +147,7 @@ public final class JmcFieldAccess {
         if (!JmcRefusal.inACheck()) {
             return;
         }
+        JmcRefusal.enumFieldWritten(field);
         if (Modifier.isFinal(field.getModifiers())) {
             // reads of final fields are no events
             JmcRefusal.refuse(

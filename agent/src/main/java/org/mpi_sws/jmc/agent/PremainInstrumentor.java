@@ -141,8 +141,9 @@ public class PremainInstrumentor implements ClassFileTransformer {
      *     class annotated to be ignored is returned unchanged, or with managed static
      *     initialization with only the calls of {@link JmcVisitor#staticUseCalls}; an enum and a
      *     class with a finalizer get the calls that note accesses to array elements and to
-     *     state of enum constants, and with managed static initialization those calls too. In
-     *     each case a class of the Scala library has the refusals too
+     *     state of enum constants, one with a finalizer also those that note its use, and with
+     *     managed static initialization those calls too. In each case a class of the Scala
+     *     library has the refusals too
      * @throws IllegalClassFormatException if instrumentation fails for a reason other than an
      *     unsupported feature
      * @throws JmcUnsupportedFeatureException if the class uses a concurrent feature JMC does not

@@ -14,6 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -40,6 +41,18 @@ class RecursiveSplitInJvmTest {
 
     /** τ, D, and the order (0 SEQUENTIAL, 1 REVERSED). */
     private static final int[][] COMBOS = {{0, 2, 0}, {1, 3, 0}, {0, 3, 1}, {1_000_000, 3, 0}};
+
+    /** The sequential run of each row: the same for every combination, so it is run once. */
+    private static final Map<String, J8Step0Test.Run> SEQUENTIAL = new ConcurrentHashMap<>();
+
+    private static J8Step0Test.Run sequential(String row, String mode) throws Exception {
+        J8Step0Test.Run run = SEQUENTIAL.get(row);
+        if (run == null) {
+            run = J8Step0Test.probe("seq", row, mode);
+            SEQUENTIAL.put(row, run);
+        }
+        return run;
+    }
 
     /** A segment of a split run with its address. */
     record ASeg(List<Integer> address, int iterations, List<String> outcomes) {}
@@ -128,7 +141,7 @@ class RecursiveSplitInJvmTest {
             Map<String, Future<J8Step0Test.Run>> seq = new LinkedHashMap<>();
             Map<String, Future<J8Step0Test.Run>> splits = new LinkedHashMap<>();
             for (Map.Entry<String, String> r : modes.entrySet()) {
-                seq.put(r.getKey(), pool.submit(() -> J8Step0Test.probe("seq", r.getKey(), r.getValue())));
+                seq.put(r.getKey(), pool.submit(() -> sequential(r.getKey(), r.getValue())));
                 splits.put(r.getKey(), pool.submit(() -> J8Step0Test.probe("split", r.getKey(), r.getValue(), "1",
                         sequential ? "SEQUENTIAL" : "REVERSED", "-", Long.toString(tau), Integer.toString(depth))));
             }

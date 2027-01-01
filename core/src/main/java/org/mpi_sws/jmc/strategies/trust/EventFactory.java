@@ -136,7 +136,7 @@ public class EventFactory {
             // The trust family does not model the message-passing API. An explicit case is
             // required so that these events are not silently dropped by the empty-list fallthrough
             // below; a strategy that cannot answer them must fail loudly.
-            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT -> throw
+            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT, MP_CONSTRAINT_EVENT -> throw
                     JmcRefusal.recorded(
                             new JmcUnsupportedEventException(runtimeEvent.getType(), "trust"));
             case SYMBOLIC_EVENT -> {

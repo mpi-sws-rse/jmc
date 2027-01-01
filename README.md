@@ -322,6 +322,8 @@ specification side with TraceForge are in the daavar framework repository: <http
 
 JMC also supports several estimation-based strategies that estimate the size of a concurrent program's state space using a DPOR-based representation of interleavings. In other words, JMC can estimate the number of distinct interleavings of a concurrent program without exploring all of them. This is useful for comparing the complexity of different tests or deciding which strategy to use for a given test. It can also indicate how long a systematic exploration is likely to take, and, when paired with the random strategy, it gives a precise notion of coverage as the percentage of interleavings explored out of the total.
 
+Two checks of a test with the same `seed` get the same estimates, trial by trial. Without a `seed`, each check draws a new one, which the log names. With a `timeout`, the number of trials can still differ.
+
 #### Testor
 
 The `testor` strategy is a budget-aware, polynomial-time, unbiased estimation algorithm (Algorithm S) [4] built on top of stateless DPOR-based model checking and stochastic enumeration techniques. It estimates the size of the state space by running `b` (budget) copies of the Trust-based estimation algorithm (Algorithm T) [4] in parallel, producing a precise estimate within a reasonably short time and modest budget, even for tests with a large state space.
@@ -399,6 +401,8 @@ void testCounter() {
     // ... same code as above
 }
 ```
+
+A stored seed or schedule belongs to the version of JMC that made it. With this version, an earlier one may not repeat the same execution. Two common kinds of programs are concerned: those with a class whose constructor can give its object to other code (a call of a method is enough) before it writes a final field, because accesses to that field are now steps; and those compiled with `javac` that `switch` over an enum, also in one thread only, because the table for the `switch` no longer has steps. Other programs can differ too. JMC does not notice this: `trust` applies a stored schedule to whatever steps the program now has, so a replay can run another execution, end without the failure, or not end. The same holds after any change of the program. Until JMC reports a schedule that no longer fits, do not trust a replay that ends as completed after a change of the program or of JMC: it does not show that the bug is gone. Even without a change, a green `@JmcReplay` test does not show that the bug is gone: it is green too if a thread other than main fails in the replay (the failure is then only in the log), and under `random`, `pct`, `fair-pct` and `mp-random` if the failure was not found in the first iteration, or if the test sets no `seed`, because each run then draws a new one. Run the full check again, and store the new seed or schedule if it fails.
 
 Message-passing executions are replayed from their witness graphs with the launcher's `replay` command ([docs/conformance.md](docs/conformance.md#graph-stores-and-replay)).
 
@@ -512,6 +516,7 @@ Regular tests still run normally with `./gradlew :iceberg-core:test`.
 | `instrumentationLevel` | String  | Instrumentation granularity: `"full"` or `"sync_points_only"` (see below)                   | `"full"`                         |
 | `scalaLibrary`         | boolean | Instrument the Scala library (`scala.*`) too (see below)                                    | `false`                          |
 | `arrayElements`        | boolean | Whether accesses to array elements are events under `trust` (see below)                     | `true`                           |
+| `managedStatics`       | boolean | Initialise a class at its first use in each execution (see below)                           | `false`                          |
 | `target`               | String  | Subproject path (e.g. `":iceberg-core"`). Empty = current project.                          | `""`                             |
 | `testTask`             | String  | Task name (e.g. `"jmcTest"`). Creates the task if it doesn't exist. Empty = all Test tasks. | `""`                             |
 | `debug`                | boolean | Dump instrumented bytecode to disk                                                          | `false`                          |
@@ -551,6 +556,16 @@ When using the agent directly (without the plugin):
 -javaagent:jmc-agent.jar=instrumentingPackages=com.example,instrumentationLevel=sync_points_only,jmcRuntimeJarPath=jmc.jar
 ```
 
+### Static initialisers
+
+With `managedStatics = true` (agent option `jmcManagedStatics=on`), each execution initialises an instrumented class at its first use, instead of running its static initialiser again at the start of an execution. So its static fields keep no values from an earlier execution, except those of an enum or of a class with a finalizer. `random` and `pct` then accept classes whose initialisers need each other, if none of them is an enum, an interface or a class with a finalizer and no other thread uses them meanwhile. The released agent 0.3.0 does not have this option and ignores it without a message. The setting `managedStatics` has been tried in Groovy build files with Gradle 8.4, but not yet in a Kotlin build file or with Gradle 9. The main costs:
+
+- Only `random`, `pct`, `fair-pct` and `trust` support this: under another strategy, a check ends with "not supported" at the first use of a class that has to be initialised in this way.
+- `trust` also refuses a class with a static initialiser that is first used after a thread was started, if two threads use it.
+- Code outside a check cannot use an instrumented class with a static initialiser before an execution has initialised it. So an ordinary JUnit test of a class with a static logger can fail with "not supported: class ... has a static initializer and is used outside a check". Without `testTask`, every `Test` task has the agent. The task that `testTask` creates runs all tests of the project, so select the JMC tests, for example with `--tests`.
+
+The [user guide](docs/User%20guide.md#programs-that-do-not-repeat-an-execution) lists more uses that are refused, for example a class outside the instrumented packages that uses a static field of one inside.
+
 ### Scala Library
 
 By default the classes of the Scala library (`scala.*`) are not instrumented. To instrument them together with the program, set `scalaLibrary = true` in the `jmc` block, or pass the agent option `scalaLibrary=true`:
@@ -562,7 +577,16 @@ jmc {
 }
 ```
 
-It is off because JMC by default runs static initialisers again at the start of an execution, and the library has many of them. With `scalaLibrary = true`, a correct program can then be refused with every strategy: if initialisers need each other, as many in the library do, the check ends with "not supported" and "JMC cannot run initializers that need each other again". The message can also say that an initialiser "uses reflection or a handle": for example, an initialiser that runs inside another one builds a `List`, and the library then calls a memory fence through a method handle. Under `trust`, a correct program can also hang, or end with "This is no result about the program". JMC does not find every such dependence, and it runs the initialisers before the program starts. So a correct program can still fail, for example if an initialiser reads what the program wrote before; check by hand whether a failure is one of your program.
+If the library is not instrumented, a check can pass although the program has a bug, because JMC does not see the accesses to memory inside the library. Two examples:
+
+- Two threads append to one `mutable.ArrayBuffer`, or put into one `mutable.HashMap`, without a lock, and an update of its size is lost. `random`, `pct` and `trust` all miss this.
+- Two threads call `trySuccess` on one `Promise`, and the program takes for granted which of them completes it. `trust` can miss this. `random` and `pct` can find it, but they can miss other bugs with a `Promise`, for example if two threads test `isCompleted` and then complete it.
+
+There are more such cases: see the list near the end of this section that begins with "If the library is not instrumented, as by default, a check does not see, and does not report". To look for such bugs, instrument the library as above and use `random` or `pct`. For the collections it can be enough to instrument, next to the packages of your program, only `scala.collection.mutable.` instead of the whole library, as described below; for a `Promise` it is not. Both ways have limits, which the rest of this section gives: for example, with the whole library a correct program can be refused, and under `trust` a check can also hang.
+
+The option `scalaLibrary` is off by default, because JMC without `jmcManagedStatics=on` runs static initialisers again at the start of an execution, and the library has many of them. With `scalaLibrary = true`, a correct program can then be refused with every strategy: if initialisers need each other, as many in the library do, the check ends with "not supported" and "JMC cannot run initializers that need each other again". The message can also say that an initialiser "uses reflection or a handle": for example, an initialiser that runs inside another one builds a `List`, and the library then calls a memory fence through a method handle. Under `trust`, a correct program can also hang, or end with "This is no result about the program". JMC does not find every such dependence, and it runs the initialisers before the program starts. So a correct program can still fail, for example if an initialiser reads what the program wrote before; check by hand whether a failure is one of your program.
+
+The agent option `jmcManagedStatics=on` (in the `jmc` block: `managedStatics = true`), with which each execution initialises a class at its first use, removes this reason for `random` and `pct`, but not for `trust`. A few refusals about initialisers remain with `random` and `pct` too, for example if an initialiser waits for another thread. `trust` does not model yet that a thread waits while another one initialises a class. So it refuses a program, also a correct one, if a class of the library that has a static initialiser is first used after a thread was started, and two threads use it, main included, even one after the other has ended. The check then ends, for example, with "not supported: class scala.runtime.BoxedUnit is used by a task while another task initializes it" or "not supported: class scala.runtime.Statics is first used after a thread was started, by two tasks", and the program often does not name the class itself. This is a refusal and says nothing about the program. So `scalaLibrary` stays off by default for now, also with `jmcManagedStatics=on`.
 
 With `scalaLibrary = true`, `instrumentingPackage` does not have to name the library, `excludedPackages` can leave out all or parts of it, and JMC always leaves out a few classes so that the global pool works outside a check (not always with `jmcManagedStatics=on`, see the next paragraph) and a symbol stays the same object. The agent logs the setting when a program uses the library.
 
@@ -584,8 +608,8 @@ JMC then sees most races inside these collections. It does not see
 
 - races in `mutable.WeakHashMap` and `mutable.StringBuilder`, which work on Java classes;
 - races on a `Promise` or a `Future`, which are not in this package. For example, if two threads test `isCompleted` and then complete the promise, the second can throw, but a check can pass with every strategy;
-- accesses to array elements under `random` and `pct`, for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. The same holds for the elements of your program's own arrays. Under `trust` these accesses are seen by default (see [Array elements](#array-elements));
-- copies through `scala.Array$`, and loads, stores and clones through `scala.runtime.ScalaRunTime$` (in `UnrolledBuffer`, `mutable.ArraySeq`, and the objects `AnyRefMap` and `LongMap`), which the prefix does not cover, also with `readValues=true`. A check with `trust` then says that it is incomplete.
+- races on array elements under `random` and `pct` (the result names a limit if an execution shows a race on one), for example an update of an `ArraySeq`, unless `readValues=true` is given. This is an option of the agent and cannot be set in the `jmc` block. The same holds for the elements of your program's own arrays. Under `trust` these accesses are seen by default (see [Array elements](#array-elements));
+- copies through `scala.Array$`, and loads, stores and clones through `scala.runtime.ScalaRunTime$` (in `UnrolledBuffer`, `mutable.ArraySeq`, and the objects `AnyRefMap` and `LongMap`), which the prefix does not cover, also with `readValues=true`. A check with `trust` then says that it is incomplete; under `random` and `pct` nothing is said.
 
 Use `random` or `pct` with it: by default, under `trust` a correct program can hang or end without a result, and executions can be lost.
 

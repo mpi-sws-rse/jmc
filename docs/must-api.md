@@ -18,7 +18,7 @@ Runnable example: [`examples/pingpong/PingPong.java`](examples/pingpong/PingPong
 | `handle.await()` | waits for the process to end; rethrows on the awaiting thread whatever ended the process body (e.g. an `AssertionError`) |
 | `handle.tid()`, `pending.tid()` | the process's identity, valid in the current execution only |
 | `MpProcess.self()` | the caller's `Tid` |
-| `MpProcess.assume(cond)` | `assume(false)` ends the calling process as *blocked*; the rest of the program continues |
+| `MpProcess.assume(cond)` | `assume(false)` stops the calling process there for good, as *blocked*, and its clean-up counts for nothing; the rest of the program continues. At present `must` still reports an assertion that fails in the clean-up, and refuses a call of this API there |
 
 Rules the runtime enforces:
 - every spawned process must be awaited (or have ended) before main returns; JMC does not wait for spawned tasks,
@@ -62,9 +62,16 @@ Optional<MpMessage> r = Channel.tryRecv(M);           // non-blocking
   in the exploration, is fixed by the call before a receive reads, and must be the same when an event is replayed
   (a change is reported as nondeterminism). Graph files mark a hidden event with `"hidden":true`.
 - **Guards** must be pure and deterministic, read only their argument and captured locals or final fields (under
-  `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call
-  the JMC API (not even `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws
-  fails the receiver.
+  `mp-state` captured locals only, see [its restrictions](#the-mp-state-strategy)), never call the JMC API (not even
+  `MpProcess.self()`; capture the id before the receive) and never throw. A guard that throws fails the receiver.
+- **Final fields** are checked by `must` only, and only with `readValues=true`; without it not even for ownership.
+  A constructor must write them before it gives its object to anyone, for example to a process that it spawns; else a
+  read by that process, or by a guard, can be too early, and no strategy for message passing reports it. Copy the value
+  into a local variable otherwise.
+- **Fields** (`must` with the agent option `readValues=true`). A field or array element has, before its first access in
+  an execution, the value that is in memory. So an object that was made outside the check keeps what the execution
+  before wrote into it; make the objects inside the checked program. Writes by the JDK or by classes that the agent
+  leaves out are seen only if they come before the first access of the program.
 - **Control flow.** The API's exceptions are JMC control flow. Never catch them: catch nothing broader than your own
   types around a send, receive or choice.
 
@@ -110,12 +117,18 @@ states.
     such sharing the search can miss behaviour, and nothing reports it (with one exception, see *Exceptions*
     below). This includes the atomics of
     `java.util.concurrent`; between processes use the objects of `api.mp.sync` instead.
+    Every result of `mp-state` and `must` therefore states this premise: "processes are assumed to share
+    nothing outside the API; this is not checked". The log and the launcher print it, also for a check that fails, and
+    `JmcModelCheckerReport.getPremise()` returns it. Under `must` with `readValues=true`, or with
+    `-Djmc.must.ownership=true`, the sentence says what is left unchecked. With
+    `instrumentationLevel=sync_points_only` no access to a field is looked at.
   - *Loops.* A process that loops over memory without ever calling this API (waiting for a shared flag, say) is
     stopped by no bound, and the run does not end.
   - *Exceptions.* The checker ends a process by an exception thrown from a call of this API (a receive, a choice,
     an await, also a send). Code of the process that still runs after that (a `finally` block, a handler) is no
     part of an execution: what it throws is not reported, and its sends, receives, choices and awaits have no
-    effect and end it again (a process it starts runs up to its first such call). The same holds
+    effect and end it again (a process it starts from one created earlier does not run, and is reported as
+    created and never started). The same holds
     for what such code in main throws. If that code returns or throws something else and main awaits the
     process, the execution ends with main blocked and is not counted against `numIterations`. Such code must
     not write memory that another process or main reads (a `finally` block that sets a flag which main tests
@@ -170,7 +183,8 @@ states.
         before;
       - a write by code that still runs after the check has ended its process (a `finally` block, say) is not
         looked at;
-      - a write that the agent does not report is not seen: by an enum's own code to a field of another class,
+      - a write that the agent does not report is not seen: by an enum's own code to a field of another class (the
+        result names the enum, but not for what its constructor or static initialiser writes directly),
         by a class the agent does not instrument, by a `Field.set` that the program calls through
         `Method.invoke`, and by a handle that a library invokes. A direct `Field.set` is seen; a write by a
         `VarHandle` or `Unsafe` ends the run with "not supported", except in an enum's own code;
@@ -300,4 +314,10 @@ visible message may name main, a visible role or a payload-nameable role, never 
   launcher tests `exit1_assertionInProcess`, `exit1_assertionInMain` and `exit1_assertionInMain_onLastIteration`
   (`core/src/test/java/org/mpi_sws/jmc/mp/launch/MpLauncherTest.java`) prove this.
 - A `finally` block of a process may run after the process was stopped; it must not block, loop, use this
-  API or, if the check models shared memory, use that.
+  API or, if the check models shared memory, use that. Under `mp-state` and `mp-random` a call of this API from
+  such code has no effect and stops the process again, what the code throws is no failure, and a process it starts
+  does not run; the verdict is that of the program without that code. A process is stopped in this way only when no
+  process can run any more, when main has returned and it is a daemon, or when the search has finished with this
+  execution. What such code writes to shared memory is not covered, nor what a process other than main does after it
+  has awaited a stopped process that went on. All this is about a process that waits or has called
+  `MpProcess.assume(false)`; after `JmcAssume.assume(false)` the clean-up still has its effect in this version.

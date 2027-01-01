@@ -378,7 +378,11 @@ public class Scheduler {
     }
 
     private void noteWriteAfterTheEnd(JmcRuntimeEvent event) {
-        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT) {
+        // An update of an atomic object reports a read with the test that says whether it
+        // writes, and then stores without a write event.
+        if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT
+                || (event.getType() == JmcRuntimeEvent.Type.READ_EVENT
+                        && event.getParam("updateWrites") != null)) {
             strategy.writtenAfterTheEnd(event);
         }
     }

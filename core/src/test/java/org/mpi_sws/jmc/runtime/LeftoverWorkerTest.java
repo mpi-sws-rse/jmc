@@ -68,6 +68,8 @@ class LeftoverWorkerTest {
 
     /** Body of a task that is parked at main's end, swallows the exit and returns when released. */
     private void swallowingTask(RecStrategy s) {
+        // Else the next execution would wait for this task, which waits for the next execution.
+        StartedThreads.forgetCaller();
         worker.set(Thread.currentThread());
         s.preferMain = true;
         try {

@@ -7,6 +7,11 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
+import org.mpi_sws.jmc.strategies.mp.CheckpointAware;
+import org.mpi_sws.jmc.strategies.mp.DeclaredState;
+import org.mpi_sws.jmc.strategies.mp.TrustedFailures;
 
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -59,6 +64,8 @@ public final class MpProcess {
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task
      */
     public static void runMain(Runnable body) {
+        ApiCallers.note();
+        MpThread.refuseDirect();
         if (MpThread.current() != null) {
             // Main only: a process thread never runs a program's main body.
             throw new IllegalStateException("MpProcess.runMain is for the program's main task, not a process");
@@ -69,7 +76,7 @@ public final class MpProcess {
             // Counted in MpThread's constructor, so a daemon made with new MpThread(body, true)
             // counts too.
             Long main = JmcRuntime.currentTask();
-            Object answer = JmcRuntime.updateEventAndYield(
+            Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(
                     new JmcRuntimeEvent.Builder()
                             .type(JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT)
                             .taskId(main)
@@ -77,7 +84,7 @@ public final class MpProcess {
                             .param("guard", (Predicate<MpMessage>) m -> false)
                             .param("blocking", true)
                             .param("drainDaemons", true)
-                            .build());
+                            .build()));
             if (answer instanceof MpFaultValue f) {
                 throw HaltExecutionException.error(f.message());
             }
@@ -94,10 +101,13 @@ public final class MpProcess {
      * @return a handle for addressing it
      */
     public static Handle spawnDaemon(Runnable body) {
+        CallMarks caller = ApiCall.enter("spawnDaemon");
         Objects.requireNonNull(body, "body");
-        MpThread thread = new MpThread(body, true);
-        thread.start();
-        return new Handle(Tid.of(thread.getTaskId()), thread);
+        MpThread thread = MpThread.make(body, true, "");
+        thread.start0();
+        Handle handle = new Handle(Tid.of(thread.getTaskId()), thread);
+        MpThread.exitCall(caller);
+        return handle;
     }
 
     /**
@@ -111,8 +121,11 @@ public final class MpProcess {
      * @return the not yet started process
      */
     public static Pending create(String role) {
+        CallMarks caller = ApiCall.enter("create");
         Objects.requireNonNull(role, "role");
-        return new Pending(new MpThread(role, false), role, false);
+        Pending pending = new Pending(new MpThread(role, false), role, false);
+        MpThread.exitCall(caller);
+        return pending;
     }
 
     /**
@@ -122,7 +135,10 @@ public final class MpProcess {
      * @return the not yet started daemon
      */
     public static Pending createDaemon() {
-        return new Pending(new MpThread("", true), "", true);
+        CallMarks caller = ApiCall.enter("createDaemon");
+        Pending pending = new Pending(new MpThread("", true), "", true);
+        MpThread.exitCall(caller);
+        return pending;
     }
 
     /**
@@ -138,9 +154,12 @@ public final class MpProcess {
      * @throws HaltExecutionException if the strategy delivers a fault detected on another task
      */
     public static void assume(boolean cond) {
+        ApiCallers.note();
         if (cond) {
             return;
         }
+        // Never answered, so the call is never closed.
+        CallMarks caller = ApiCall.enter("assume");
         MpThread.exitIfStale();
         JmcRuntimeEvent request =
                 new JmcRuntimeEvent.Builder()
@@ -152,12 +171,59 @@ public final class MpProcess {
                         .param("assume", true)
                         .build();
         // A HaltTaskException (the strategy blocked the caller) propagates, ending the process.
-        Object answer = JmcRuntime.updateEventAndYield(request);
+        Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(request));
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
         if (answer instanceof MpFaultValue f) {
             throw HaltExecutionException.error(f.message());
         }
         throw new IllegalStateException("an assume(false) was answered");
+    }
+
+    /**
+     * Declares the state of the calling process. From this call on, the events, the later declarations and the end of
+     * the process are a function of its identity, of {@code state} and of its future answers (messages received,
+     * choices). The same holds for the behaviour of every process it starts later.
+     * The declaration is not checked; a wrong one can hide errors. Two values that JMC identifies must be
+     * indistinguishable to the program. {@code state} must be immutable, finite and acyclic; {@code null} is allowed.
+     * All methods that JMC calls on it ({@code equals}, {@code hashCode}, traversal of a container) must terminate,
+     * must have no effect that the program can observe, must be deterministic, and must not call the JMC API.
+     * It must not be called inside a receive guard.
+     *
+     * <p>{@code state} must have value equality. JMC compares {@code null}, records, collections, maps, optionals and
+     * arrays by their structure, and any other object, also one inside these, by its own {@code equals}; so the class
+     * of such an object must be an enum or define {@code equals} and {@code hashCode} by value, as {@code String} and
+     * the primitive wrappers do. An object that inherits them from {@link Object} is compared by identity: if it is
+     * changed and declared again, the two different states are taken as equal, which can hide errors without any
+     * report; if a new object is made for each declaration, equal states are taken as different.
+     *
+     * <p>Not an event of the execution. No effect under a strategy that does not use checkpoints, or when no run is
+     * active. If a strategy that uses checkpoints cannot make a key of the state, the call returns normally and the run
+     * does not end with a success verdict.
+     *
+     * @param state the declared state
+     * @throws HaltExecutionException if such a strategy finds that it is called inside a receive guard or while a key
+     *     is computed
+     */
+    public static void checkpoint(Object state) {
+        ApiCallers.note();
+        if (!(JmcRuntime.strategy() instanceof CheckpointAware c) || !c.usesCheckpoints()) {
+            return;
+        }
+        // Asks for an evaluation before any task lookup: a guard may run inside a scheduling step, where there is no
+        // current task.
+        CallMarks caller = ApiCall.enterCheckpoint(c);
+        MpThread.exitIfStale();
+        JmcRuntimeEvent event =
+                new JmcRuntimeEvent.Builder()
+                        .type(JmcRuntimeEvent.Type.MP_CHECKPOINT_EVENT)
+                        .taskId(JmcRuntime.currentTask())
+                        .param("state", new DeclaredState(state))
+                        .build();
+        // No yield: a declaration is not a scheduling point.
+        JmcRuntime.updateEvent(ApiCall.event(event));
+        MpThread.exitIfStale();
+        MpThread.exitCall(caller);
     }
 
     /**
@@ -166,8 +232,38 @@ public final class MpProcess {
      * @return the current task's id
      */
     public static Tid self() {
+        ApiCallers.note();
+        if (JmcRuntime.strategy() instanceof TrustedFailures s) {
+            return trustedSelf(s);
+        }
         MpThread.exitIfStale();
         return Tid.of(JmcRuntime.currentTask());
+    }
+
+    /**
+     * {@link #self()} under a strategy that judges failures itself (R3). The id comes from the process that the calling
+     * thread has claimed, and must be the runtime's current task. Main has no such process: while it runs the
+     * initialiser, it gets its id 1. Every other caller is refused. The call is marked also while no run is active, as
+     * every operation is ({@link ApiCall#enter}); the id is then that of the current task.
+     */
+    private static Tid trustedSelf(TrustedFailures strategy) {
+        CallMarks caller = MpThread.enterCall("self");
+        MpThread.exitIfStale();
+        long id;
+        if (strategy.active()) {
+            MpHarnessAccess.Snapshot record = MpHarnessAccess.current();
+            boolean known = record != null ? JmcRuntime.currentTask() == record.taskId() : strategy.mainMarks() != null;
+            if (!known) {
+                strategy.toolFault(TrustedFailures.Fault.CALLER);
+                throw HaltExecutionException.error("the calling thread is not the current task");
+            }
+            id = record != null ? record.taskId() : 1L;
+        } else {
+            id = JmcRuntime.currentTask();
+        }
+        Tid self = Tid.of(id);
+        MpThread.exitCall(caller);
+        return self;
     }
 
     /**
@@ -190,11 +286,14 @@ public final class MpProcess {
      * @return a handle for addressing and joining it
      */
     public static Handle spawn(String role, Runnable body) {
+        CallMarks caller = ApiCall.enter("spawn");
         Objects.requireNonNull(role, "role");
         Objects.requireNonNull(body, "body");
-        MpThread thread = new MpThread(body, role);
-        thread.start();
-        return new Handle(Tid.of(thread.getTaskId(), role), thread);
+        MpThread thread = MpThread.make(body, false, role);
+        thread.start0();
+        Handle handle = new Handle(Tid.of(thread.getTaskId(), role), thread);
+        MpThread.exitCall(caller);
+        return handle;
     }
 
     /** A process created by {@link #create} or {@link #createDaemon} and not yet started. */
@@ -217,6 +316,13 @@ public final class MpProcess {
          * @throws IllegalStateException if the process belongs to an earlier execution
          */
         public Tid tid() {
+            CallMarks caller = ApiCall.enter("tid");
+            Tid tid = tid0();
+            MpThread.exitCall(caller);
+            return tid;
+        }
+
+        private Tid tid0() {
             requireCurrent();
             return daemon ? Tid.of(thread.getTaskId()) : Tid.of(thread.getTaskId(), role);
         }
@@ -231,6 +337,7 @@ public final class MpProcess {
          *     the task that created it, or it was already started
          */
         public Handle start(Runnable body) {
+            CallMarks calling = ApiCall.enter("start");
             Objects.requireNonNull(body, "body");
             requireCurrent();
             Long caller = JmcRuntime.currentTask();
@@ -243,8 +350,10 @@ public final class MpProcess {
             }
             started = true;
             thread.install(body);
-            thread.start();
-            return new Handle(tid(), thread);
+            thread.start0();
+            Handle handle = new Handle(tid0(), thread);
+            MpThread.exitCall(calling);
+            return handle;
         }
 
         private void requireCurrent() {
@@ -275,6 +384,7 @@ public final class MpProcess {
          * @return the id
          */
         public Tid tid() {
+            ApiCallers.note();
             return tid;
         }
 
@@ -309,11 +419,13 @@ public final class MpProcess {
          * {@code yield}.
          */
         public void await() {
+            CallMarks caller = ApiCall.enter("await");
             try {
-                thread.join1();
+                thread.join0();
             } catch (InterruptedException e) {
                 throw new IllegalStateException("interrupted while joining " + tid, e);
             }
+            MpThread.exitCall(caller);
         }
     }
 }
