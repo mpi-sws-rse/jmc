@@ -747,6 +747,9 @@ public final class ScalaClassFiles extends ClassLoader {
         hasNext.visitInsn(Opcodes.ICONST_1);
         finish(hasNext, Opcodes.IRETURN);
         method(walk, Opcodes.ACC_PUBLIC, "next", "()L" + TUPLE + ";");
+        MethodVisitor advance = begin(walk, "advance", "()V");
+        callReached(advance);
+        finish(advance, Opcodes.RETURN);
         method(walk, Opcodes.ACC_PUBLIC, "subdivide", "()L" + parts + ";");
         files.put(TRIE_MAP_ITERATOR, end(walk));
     }

@@ -626,11 +626,11 @@ With every setting a check ends with "not supported" if the program uses
 - `Await.result` or `Await.ready` on a future that is not completed yet. With `scalaLibrary = true`, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
 - `remove` or `poll` of a `scala.ref.ReferenceQueue`, or `clear` or `enqueue` of a reference of `scala.ref`;
+- `TrieMap`: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
 - `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check. `exitValue()` is refused also if the process has ended. A process made of several, such as a pipe, that still runs when a check starts can end that check with "not supported", because its own threads wait too.
 
 With `scalaLibrary = true` a check also ends with "not supported" if the program uses
 
-- `TrieMap`, which uses atomic field updaters. It cannot be used by leaving it out with `excludedPackages`: it is then refused by name;
 - the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know;
 - under `trust`, `write` of a `scala.concurrent.Channel` while several threads wait in its `read`, because `trust` refuses `notify()` when several threads wait.
 
@@ -641,7 +641,6 @@ With `scalaLibrary = true`, JMC assumes that `format` and `formatLocal` of a str
 If the library is not instrumented, as by default, a check also refuses
 
 - every `Await.result` and `Await.ready`, and `ready` and `result` called on a future without `Await`, all of them also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
-- `TrieMap`, also if `excludedPackages` leaves out only one of the classes `INodeBase`, `INode` and `MainNode` of its package: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
 - the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`.
 
 If the library is not instrumented, as by default, a check does not see, and does not report,
