@@ -278,7 +278,7 @@ public class JmcCheckerConfiguration {
                 .reportPath(annotation.reportPath())
                 // A test's report directory is the test framework's own: cleaned as before, and marked.
                 .wipeReportPath(true)
-                .seed(annotation.seed())
+                .seed(annotation.seed() == 0L ? System.nanoTime() : annotation.seed())
                 .budget(annotation.budget())
                 .bugDepth(annotation.bugDepth())
                 .pctFairBound(annotation.pctFairBound())

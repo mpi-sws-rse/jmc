@@ -52,19 +52,19 @@ public class TrustEstimationStrategy extends TrustStrategy implements Estimation
     /**
      * Creates the strategy with a default {@link TrustEstimator}.
      *
-     * @param randomSeed seed for the fallback scheduling policy.
+     * @param randomSeed seed for the choices of the estimator and for the fallback scheduling policy.
      * @param policy the TruSt fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for results.
      */
     public TrustEstimationStrategy(Long randomSeed, SchedulingPolicy policy, boolean debug, String reportPath) {
-        this(randomSeed, policy, debug, reportPath, new TrustEstimator());
+        this(randomSeed, policy, debug, reportPath, new TrustEstimator(randomSeed));
     }
 
     /**
      * Creates the strategy with a supplied estimator (used to inject the weighted variant).
      *
-     * @param randomSeed seed for the fallback scheduling policy.
+     * @param randomSeed seed for the choices of the estimator and for the fallback scheduling policy.
      * @param policy the TruSt fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for results.

@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
@@ -320,9 +319,6 @@ public class JmtWorkerRefusalTest {
      * failure.
      */
     @Test
-    @Disabled(
-            "A lock attempt of a thread started by a task that is being stopped waits for the turn"
-                    + " of that task, which waits for the thread: the check does not end.")
     public void threadStartedByAStoppedThreadPassesBlocked() throws Exception {
         AtomicInteger stopped = new AtomicInteger();
         check("jmt-blocked", p -> p.stoppedThreadStartsAThread(stopped::incrementAndGet));

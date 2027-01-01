@@ -24,6 +24,7 @@ public class JmcAtomicInteger {
      * @param initialValue the initial value of the atomic integer
      */
     public JmcAtomicInteger(int initialValue) {
+        JmcRuntimeUtils.created(this);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 initialValue,

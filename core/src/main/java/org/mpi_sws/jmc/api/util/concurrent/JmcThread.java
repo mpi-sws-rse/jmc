@@ -171,6 +171,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
         this.name = nameAfterTask();
+        JmcRuntimeUtils.created(this);
         LOGGER = LogManager.getLogger(JmcThread.class.getName() + " Task=" + jmcThreadId);
     }
 
@@ -186,6 +187,7 @@ public class JmcThread extends Thread implements GenerationCarrier {
         JmcTaskName.made(jmcThreadId, createdBy, generation);
         super.setUncaughtExceptionHandler(this::handleInterrupt);
         this.name = nameAfterTask();
+        JmcRuntimeUtils.created(this);
     }
 
     /**

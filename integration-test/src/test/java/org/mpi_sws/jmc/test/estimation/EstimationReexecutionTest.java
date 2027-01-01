@@ -37,8 +37,8 @@ import org.mpi_sws.jmc.test.estimation.ReexecutionProgram.Run;
  * <p>The threads are looked at when main leaves the program, before the checker resets the runtime:
  * the reset releases every waiting thread, so later nothing shows a thread that was not stopped.
  *
- * <p>The estimators draw without a seed, so nothing is required of the number of re-executions they
- * ask for. That three or more threads are unfinished when the execution is stopped is covered by a
+ * <p>Nothing is required of the number of re-executions that the estimators ask for: it depends on
+ * what they draw. That three or more threads are unfinished when the execution is stopped is covered by a
  * seeded random strategy, for which the test asks for the re-executions. Static fields are not
  * covered.
  */

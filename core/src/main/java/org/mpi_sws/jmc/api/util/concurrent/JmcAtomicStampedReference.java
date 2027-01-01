@@ -37,6 +37,7 @@ public class JmcAtomicStampedReference<V> {
      */
     public JmcAtomicStampedReference(V initialValue, int initialStamp) {
         refuse();
+        JmcRuntimeUtils.created(this);
         JmcRuntimeUtils.writeEventWithoutYield(
                 this,
                 initialValue,

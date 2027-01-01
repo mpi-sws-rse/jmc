@@ -43,7 +43,7 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
     /**
      * Creates the strategy with the default frontier budget of 2.
      *
-     * @param randomSeed seed for the fallback scheduling policy.
+     * @param randomSeed seed for the choices of the estimator and for the fallback scheduling policy.
      * @param policy the TruSt fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for results.
@@ -55,7 +55,7 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
     /**
      * Creates the strategy with the given frontier budget.
      *
-     * @param randomSeed seed for the fallback scheduling policy.
+     * @param randomSeed seed for the choices of the estimator and for the fallback scheduling policy.
      * @param policy the TruSt fallback scheduling policy.
      * @param debug whether to emit debug artifacts.
      * @param reportPath directory for results.
@@ -66,7 +66,7 @@ public class TestorStrategy extends TrustStrategy implements EstimationStrategy 
         if (policy == SchedulingPolicy.RANDOM) {
             LOGGER.warn(String.format("Random scheduling policy is %s", SchedulingPolicy.RANDOM.name()));
         }
-        this.testor = new Testor(budget);
+        this.testor = new Testor(budget, randomSeed);
     }
 
     /**

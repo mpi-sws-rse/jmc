@@ -3,6 +3,8 @@ package org.mpi_sws.jmc.api.mp;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
 
 import java.util.List;
 import java.util.Objects;
@@ -35,6 +37,7 @@ public final class Nondet {
      * @return the chosen option
      */
     public static <T> T choose(List<T> options) {
+        ApiCallers.note();
         Objects.requireNonNull(options, "options");
         if (options.isEmpty()) {
             throw new IllegalArgumentException("nondet() over an empty set of options");
@@ -58,12 +61,14 @@ public final class Nondet {
      * @return the chosen index
      */
     public static int chooseIndex(int bound) {
+        ApiCallers.note();
         if (bound < 1) {
             throw new IllegalArgumentException("bound must be >= 1, was " + bound);
         }
         if (bound == 1) {
             return 0;
         }
+        CallMarks caller = ApiCall.enter("choose");
         MpThread.exitIfStale();
         JmcRuntimeEvent event =
                 new JmcRuntimeEvent.Builder()
@@ -72,8 +77,9 @@ public final class Nondet {
                         .param("optionCount", bound)
                         .build();
         MpThread.exitIfStale();
-        Object answer = JmcRuntime.updateEventAndYield(event);
+        Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(event));
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
         if (!(answer instanceof PrimitiveValue pv)) {
             throw JmcRuntime.unanswered(
                     JmcRuntimeEvent.Type.ND_EVENT,
@@ -84,6 +90,7 @@ public final class Nondet {
             throw new IllegalStateException(
                     "contract violation: the strategy chose " + chosen + " of " + bound + " options");
         }
+        MpThread.exitCall(caller);
         return chosen;
     }
 }

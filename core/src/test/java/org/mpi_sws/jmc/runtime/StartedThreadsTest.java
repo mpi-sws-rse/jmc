@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -84,6 +86,74 @@ class StartedThreadsTest {
         assertEquals(List.of(t), StartedThreads.awaitEnd());
     }
 
+    /** A thread that was told to end as often as is allowed, and then runs the rest. */
+    private static Thread toldToEnd(Runnable rest) throws InterruptedException {
+        CountDownLatch told = new CountDownLatch(1);
+        Thread t =
+                new Thread(
+                        () -> {
+                            for (int i = 0; i < StartedThreads.MAX_EXITS; i++) {
+                                StartedThreads.noteExit();
+                            }
+                            told.countDown();
+                            rest.run();
+                        },
+                        "told");
+        t.start();
+        StartedThreads.keep(t);
+        told.await();
+        return t;
+    }
+
+    @Test
+    void aThreadThatEndsAfterManyExitsIsAwaited() throws Exception {
+        toldToEnd(() -> LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(200)));
+        assertNull(StartedThreads.awaitEndBeforeNext());
+    }
+
+    @Test
+    void aThreadThatWasTooLateIsAwaitedForAShortTime() {
+        long next = Long.getLong(StartedThreads.NEXT_WAIT_PROPERTY, StartedThreads.DEFAULT_NEXT_WAIT_MILLIS);
+        held();
+        try {
+            StartedThreads.setNextWaitMillis(1);
+            String why = StartedThreads.awaitEndBeforeNext();
+            assertTrue(why != null && why.contains("time limit of 1 ms"), why);
+            StartedThreads.setNextWaitMillis(next);
+            why = StartedThreads.awaitEndBeforeNext();
+            assertTrue(why != null && why.endsWith("an earlier check has waited for it"), why);
+            Thread releases =
+                    new Thread(
+                            () -> {
+                                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(100));
+                                release.countDown();
+                            });
+            releases.start();
+            assertNull(StartedThreads.awaitEndBeforeNext());
+        } finally {
+            StartedThreads.setNextWaitMillis(next);
+        }
+    }
+
+    @Test
+    void aThreadThatStillGoesOnIsNamed() throws Exception {
+        AtomicBoolean end = new AtomicBoolean();
+        Thread t =
+                toldToEnd(
+                        () -> {
+                            while (!end.get()) {
+                                StartedThreads.noteExit();
+                            }
+                        });
+        try {
+            String why = StartedThreads.awaitEndBeforeNext();
+            assertTrue(why != null && why.endsWith("goes on after it was told 10000 times to end"), why);
+        } finally {
+            end.set(true);
+            t.join();
+        }
+    }
+
     private static long millisSince(long start) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
     }
@@ -98,23 +168,34 @@ class StartedThreadsTest {
         assertEquals(List.of(), StartedThreads.awaitEnd(), "it is forgotten");
     }
 
+    /** The thread is released only when the check waits on after the interrupt, or has returned. */
     @Test
     void anInterruptDoesNotShortenTheWait() throws InterruptedException {
         Thread t = held();
         StartedThreads.setWaitMillis(30_000);
+        Thread checker = Thread.currentThread();
+        AtomicBoolean returned = new AtomicBoolean();
+        checker.interrupt();
         Thread releaser =
                 new Thread(
                         () -> {
-                            try {
-                                Thread.sleep(300);
-                            } catch (InterruptedException e) {
-                                // releases at once
+                            while (!returned.get()) {
+                                if (!checker.isInterrupted()
+                                        && checker.getState() == Thread.State.TIMED_WAITING
+                                        && inWait(checker)) {
+                                    release.countDown();
+                                    return;
+                                }
+                                Thread.onSpinWait();
                             }
-                            release.countDown();
                         });
         releaser.start();
-        Thread.currentThread().interrupt();
-        List<Thread> left = StartedThreads.awaitEnd();
+        List<Thread> left;
+        try {
+            left = StartedThreads.awaitEnd();
+        } finally {
+            returned.set(true);
+        }
         assertTrue(Thread.interrupted(), "the flag is set again");
         assertEquals(List.of(), left);
         assertTrue(!t.isAlive());

@@ -183,7 +183,7 @@ class UntrackedArraysTest {
     }
 
     private static byte[] note(byte[] file) {
-        return JmcUntrackedArrays.note(file, InstrumentationLevel.FULL, hierarchy(file));
+        return JmcUntrackedArrays.note(file, InstrumentationLevel.FULL, hierarchy(file), true);
     }
 
     /** The arrays are the elements of the sequence, so no parameter shows them. */

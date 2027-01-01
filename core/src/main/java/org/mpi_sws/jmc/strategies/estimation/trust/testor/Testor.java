@@ -9,6 +9,8 @@ import org.mpi_sws.jmc.strategies.estimation.MetaTreeEstimator;
 import org.mpi_sws.jmc.strategies.trust.*;
 
 import java.util.*;
+import java.util.random.RandomGenerator;
+import java.util.random.RandomGeneratorFactory;
 
 /**
  * Estimator implementing **Algorithm S** (stochastic enumeration) — the {@code TeStor} estimator,
@@ -22,10 +24,8 @@ import java.util.*;
  * frontier ({@link #randomSelection}) and continues. Budget {@code 1} reduces to Algorithm T. The
  * coupling of the frontier is what reduces variance relative to independent walks.
  *
- * <p><b>TODO (unseeded randomness — to revisit together in future):</b> {@link #randomSelection}
- * uses {@link Math#random()} rather than the strategy's configured seed, so the sampling is not
- * reproducible from the seed. This should use a single seeded generator so runs are deterministic
- * given a seed.
+ * <p>All choices are drawn from one generator that is made from the seed of the check, so the same seed
+ * gives the same frontiers. {@link #reset} does not start it again: the trials of a check stay independent.
  */
 public class Testor implements MetaTreeEstimator {
 
@@ -33,6 +33,9 @@ public class Testor implements MetaTreeEstimator {
 
     /** Maximum number of frontier nodes kept coupled at each level ({@code budget 1} = Algorithm T). */
     private final int budget;
+
+    /** The source of all choices of the estimator in a check. */
+    private final RandomGenerator random;
 
     /** Set when the sampled frontier node requires a guided re-execution to be reached. */
     protected boolean reExecutionNeeded = false;
@@ -62,18 +65,15 @@ public class Testor implements MetaTreeEstimator {
      * Creates a TeStor with the given frontier budget, seeded with a single dummy leaf (the root).
      *
      * @param budget the maximum frontier size.
+     * @param seed the seed of the check.
      */
-    public Testor(int budget) {
+    public Testor(int budget, long seed) {
         this.budget = budget;
+        random = RandomGeneratorFactory.of("Xoshiro256PlusPlus").create(seed);
         ExplorationStack.Item dummy = ExplorationStack.Item.continueCurrent();
         currentLeaves.put(dummy, true);
         currentItem = dummy;
         root = dummy;
-    }
-
-    /** Creates a TeStor with the default frontier budget of 2. */
-    public Testor() {
-        this(2);
     }
 
     /**
@@ -364,8 +364,6 @@ public class Testor implements MetaTreeEstimator {
      * Selects at most {@link #budget} distinct items uniformly at random via a Fisher-Yates partial
      * shuffle; returns all items if there are no more than {@code budget}.
      *
-     * <p>See the class {@code TODO}: this uses {@link Math#random()}, so selection is not seed-reproducible.
-     *
      * @param items the candidate successors.
      * @return the sampled subset (size ≤ {@code budget}).
      */
@@ -378,7 +376,7 @@ public class Testor implements MetaTreeEstimator {
         items = null; // Help GC
 
         for (int i = 0; i < budget; i++) {
-            int j = i + (int) (Math.random() * (copy.size() - i));
+            int j = i + random.nextInt(copy.size() - i);
             // Swap elements at i and j
             Collections.swap(copy, i, j);
         }

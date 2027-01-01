@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 
@@ -971,9 +972,9 @@ abstract class FailedInitialiserPrograms {
     }
 
     /**
-     * Holds back a thread of execution 1 until a later execution lets it go on, and has it then
-     * use a class. The agent leaves it as it is: it reports no event, which would end the thread,
-     * and its waits are those of the JDK.
+     * Holds back a thread of execution 1 until a later execution or the test lets it go
+     * on, and has it then use a class. The agent leaves it as it is: it reports no event, which
+     * would end the thread, and its waits are those of the JDK.
      */
     @JmcIgnoreInstrumentation
     static final class LeftBehind {
@@ -984,6 +985,11 @@ abstract class FailedInitialiserPrograms {
 
         LeftBehind(Runnable use) {
             this.use = use;
+        }
+
+        /** Whether {@link #isFirst} was not called yet. */
+        boolean isNew() {
+            return !started;
         }
 
         /** Whether this is the first call. */
@@ -1003,6 +1009,33 @@ abstract class FailedInitialiserPrograms {
             }
         }
 
+        /**
+         * Lets the thread go on once the caller, which runs the check, waits for the threads of the
+         * execution or check before. To be called when that wait has not begun.
+         */
+        void finishWhenWaitedFor() {
+            Thread checker = Thread.currentThread();
+            Thread watcher =
+                    new Thread(
+                            () -> {
+                                while (!isWaiting(checker) && goOn.getCount() > 0) {
+                                    LockSupport.parkNanos(1_000_000);
+                                }
+                                goOn.countDown();
+                            });
+            watcher.setDaemon(true);
+            watcher.start();
+        }
+
+        private static boolean isWaiting(Thread checker) {
+            for (StackTraceElement frame : checker.getStackTrace()) {
+                if (frame.getMethodName().equals("awaitEndBeforeNext")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /** Lets the thread go on and waits until it has used the class. */
         void finish() {
             goOn.countDown();
@@ -1020,7 +1053,7 @@ abstract class FailedInitialiserPrograms {
         }
     }
 
-    /** Is used first by a thread that an earlier execution of the same check left behind. */
+    /** Would be used first by a thread that an earlier execution of the same check left behind. */
     static final class UsedBySameCheck {
         static int value = Integer.parseInt("1");
 
@@ -1029,11 +1062,29 @@ abstract class FailedInitialiserPrograms {
         static void use() {}
     }
 
-    /** Is used first by a thread that an earlier check left behind. */
+    /** Would be used first by a thread that an earlier check left behind. */
     static final class UsedByEarlierCheck {
         static int value = Integer.parseInt("1");
 
         private UsedByEarlierCheck() {}
+
+        static void use() {}
+    }
+
+    /** Is used first by such a thread while execution 2 waits for it. */
+    static final class UsedDuringTheWait {
+        static int value = Integer.parseInt("1");
+
+        private UsedDuringTheWait() {}
+
+        static void use() {}
+    }
+
+    /** Is used first by a thread of an earlier check while the next check waits for it. */
+    static final class UsedDuringTheWaitOfACheck {
+        static int value = Integer.parseInt("1");
+
+        private UsedDuringTheWaitOfACheck() {}
 
         static void use() {}
     }

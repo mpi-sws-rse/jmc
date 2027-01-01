@@ -14,6 +14,7 @@ import org.mpi_sws.jmc.checker.JmcModelCheckerReport;
 import org.mpi_sws.jmc.mp.events.CommunicationModel;
 import org.mpi_sws.jmc.mp.events.MpMessage;
 import org.mpi_sws.jmc.mp.events.Tid;
+import org.mpi_sws.jmc.runtime.RuntimeTestAccess;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,7 +24,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * FINISH_EVENT} and the join. If only the uncaught-exception handler reported the {@code HALT_EVENT},
  * it would come from the dying thread for a finished task, while another task is running.
  */
+@Timeout(value = 180, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class JmcThreadLifecycleTest {
 
     private static final long SEED = 20261027L;
@@ -64,12 +65,10 @@ class JmcThreadLifecycleTest {
                 .check(new JmcFunctionalTestTarget(name, body::run)));
     }
 
-    static String outcome(Future<JmcModelCheckerReport> f, long seconds) {
+    static String outcome(Future<JmcModelCheckerReport> f) {
         try {
-            JmcModelCheckerReport r = f.get(seconds, TimeUnit.SECONDS);
+            JmcModelCheckerReport r = f.get();
             return "total " + r.getTotalIterations() + " blocked " + r.getBlockedIterations();
-        } catch (TimeoutException e) {
-            return "TIMEOUT after " + seconds + " s";
         } catch (ExecutionException e) {
             return "failed: " + e.getCause();
         } catch (InterruptedException e) {
@@ -87,7 +86,6 @@ class JmcThreadLifecycleTest {
     }
 
     @Test
-    @Timeout(180)
     void staleJmcThread_reportsNothingIntoTheNextRun() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         AtomicReference<Thread> holder = new AtomicReference<>();
@@ -95,6 +93,8 @@ class JmcThreadLifecycleTest {
         Future<JmcModelCheckerReport> run1 = start("holding", first, () -> {
             Tid main = MpProcess.self();
             JmcThreadProcess.spawn("holder", () -> {
+                // Only main of the next run releases it.
+                RuntimeTestAccess.keepCallerIntoTheNextExecution();
                 holder.set(Thread.currentThread());
                 try {
                     Channel.send(M, main, new Ready(0));
@@ -108,7 +108,7 @@ class JmcThreadLifecycleTest {
                 throw new IllegalStateException(FAILURE);
             }).await();
         });
-        String o1 = outcome(run1, 60);
+        String o1 = outcome(run1);
         assertTrue(o1.contains(FAILURE), "the holding run fails with the deliberate failure: " + o1);
 
         EventLogStrategy next = new EventLogStrategy(11L, "build/test-results/jmcthread-lifecycle/next");
@@ -123,7 +123,7 @@ class JmcThreadLifecycleTest {
             MpProcess.spawn("pinger", () -> Channel.send(M, main, new Ping(MpProcess.self(), 1))).await();
             Channel.recv(M, Ping.class);
         });
-        String o2 = outcome(run2, 60);
+        String o2 = outcome(run2);
         release.countDown();
         String holderName = holder.get().getName();
         List<String> log = next.log();
@@ -140,7 +140,6 @@ class JmcThreadLifecycleTest {
     }
 
     @Test
-    @Timeout(180)
     void failingJmcThread_noEventAfterItsFinish() throws Exception {
         EventSequenceTest.Result jt = EventSequenceTest.run(new SeqJtFail(), 1, SEED);
         List<String> log = jt.log();

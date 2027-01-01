@@ -43,12 +43,14 @@ public interface SchedulingStrategy {
     void updateEvent(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException;
 
     /**
-     * Tells of a write by a task that is being stopped because the execution has ended, for example in
-     * a {@code finally} block. It is no event of the execution and is not given to {@link #updateEvent},
-     * but the value stays in memory: a strategy that takes the value of a static field for its initial
-     * one in the next execution has to know of the write. Must not throw.
+     * Tells of a write, or of an update of an atomic object, which may have left the value as it was,
+     * by a task that is being stopped because the execution has ended, for example in a {@code finally}
+     * block. It is no event of the execution and is not given to {@link #updateEvent}, but the value
+     * stays in memory: a strategy that takes the value of a static field, or of a field of an object
+     * that is not created again, for its initial one in the next execution has to know of the write.
+     * Must not throw.
      *
-     * @param event the write
+     * @param event the write, or the read event of the update
      */
     default void writtenAfterTheEnd(JmcRuntimeEvent event) {}
 
@@ -66,10 +68,12 @@ public interface SchedulingStrategy {
     }
 
     /**
-     * Whether executions are left that the strategy would still explore. Asked when the bound on iterations
-     * ends the check without a failure, at most once, after the last {@link #resetIteration} and after {@link
-     * ExecutionReportingStrategy#reportLastIteration}. If so, the check ends as incomplete, and the report says
-     * why. A strategy that never claims to have explored every execution leaves the default.
+     * Whether executions are left that the strategy would still explore. Asked when the bound on iterations, or
+     * the checker's watch of the heap, ends the check without a failure, at most once, after the last {@link
+     * #resetIteration} and after {@link ExecutionReportingStrategy#reportLastIteration}. If so, the check ends as
+     * incomplete, and the report says why. A strategy that never claims to have explored every execution leaves
+     * the default, and must leave it: the checker takes a strategy that defines this method for one that explores
+     * every execution.
      *
      * <p>No iteration follows, so the strategy may search for the next execution to find the answer, and change
      * its state by that; {@link #teardown} must still work. It must say no if the bound is exactly the number of
@@ -78,6 +82,17 @@ public interface SchedulingStrategy {
      * @return whether the exploration is not complete
      */
     default boolean hasUnexplored() {
+        return false;
+    }
+
+    /**
+     * Whether the strategy itself ends its exploration when the heap of the JVM is nearly full, and says so in the
+     * report. The checker then leaves the heap to the strategy; for any other strategy it looks at the heap
+     * between two iterations and ends the check there.
+     *
+     * @return whether the strategy watches the heap
+     */
+    default boolean watchesTheHeap() {
         return false;
     }
 
@@ -185,6 +200,77 @@ public interface SchedulingStrategy {
      */
     default boolean needsArrayElements() {
         return false;
+    }
+
+    /**
+     * Whether a check has to say that the strategy can miss a race on an array element, if tasks of the program
+     * share one: the strategy switches tasks at the accesses to a field, but not at those to an element.
+     *
+     * @return {@code false} by default
+     */
+    default boolean missesRacesOnArrayElements() {
+        return false;
+    }
+
+    /**
+     * Tells of an object that a task has created, before any other task can have it, unless its constructor gives it away.
+     * For the program's own code only with the agent option {@code readValues}; JMC's own classes always tell. The same
+     * object can come several times; the first call counts, since a {@code toArray()} of the program can return an array
+     * that another task has made. This is no event: the method neither yields nor throws, and
+     * must not keep the object longer than the execution.
+     *
+     * <p>Events can name an object that never comes here: one made before this execution; an enum constant or a {@code Class};
+     * one made by reflection, by deserialization, by code that is not instrumented, or by the clean-up of a stopped task;
+     * one made while the JVM runs a static initializer, also by the code that this calls. Most classes run theirs again
+     * in every later execution, and the objects do come then: see the event {@code START_STATIC_INIT_EVENT};
+     * and an inner array of {@code Array.newInstance}. An object comes too late if the constructor of a superclass that is
+     * not instrumented calls a method that the object's class overrides. With {@code
+     * instrumentationLevel=sync_points_only} no object that the program's own code makes comes here, but the events of
+     * its locks remain and name them.
+     *
+     * @param taskId the task
+     * @param object the object or array
+     */
+    default void created(Long taskId, Object object) {}
+
+    /**
+     * Called by the task that makes a new task, such as a thread that is not started yet. This is no event.
+     *
+     * @param taskId the new task
+     */
+    default void newTask(Long taskId) {}
+
+    /**
+     * Whether {@link #created} is called. A strategy that defines that method has to return {@code true} here: the call
+     * costs time, since the stack of the calling thread is looked at for each object.
+     *
+     * @return {@code false} by default
+     */
+    default boolean needsCreatedObjects() {
+        return false;
+    }
+
+    /**
+     * Whether the strategy explores executions of the Java memory model, but none in which a read gives the default
+     * value of a final field although the field has been written. Java allows that if the constructor hands out its
+     * object after the write and before it ends (JLS 17.5). A check is then incomplete if a
+     * constructor runs that can do so.
+     *
+     * @return {@code false} by default: with sequential consistency there is no such execution
+     */
+    default boolean missesDefaultsOfFinalFields() {
+        return false;
+    }
+
+    /**
+     * What every result of this strategy takes for granted and the strategy does not check, whatever the program does.
+     * The checker states it with each result. What only some programs make necessary is noted during the check instead,
+     * see {@link org.mpi_sws.jmc.runtime.CheckAssumptions}.
+     *
+     * @return a sentence without a full stop, or {@code null}, the default, if there is nothing to state
+     */
+    default String premise() {
+        return null;
     }
 
     /**

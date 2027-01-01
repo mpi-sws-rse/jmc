@@ -36,7 +36,8 @@ public class JmcVisitor {
      * @param classFileBuffer the input class file as a byte array
      * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
      *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
-     *     ({@link JmcEnumState}) are noted
+     *     ({@link JmcEnumState}), and the use of a class with a finalizer ({@link
+     *     JmcFinalizerClass}), are noted
      * @see #transform(byte[], InstrumentationLevel)
      */
     public static byte[] transform(byte[] classFileBuffer) {
@@ -55,8 +56,9 @@ public class JmcVisitor {
      *   <li><b>Early opt-outs.</b> If {@link JmcIgnoreEnumVisitor} reports the class is an {@code enum},
      *       or {@link JmcIgnoreFinalizerVisitor} reports it declares a {@code protected void
      *       finalize()}, the main chain is left out: the class gets only the calls of {@link
-     *       JmcUntrackedArrays} and {@link JmcEnumState} and, with managed static initialization,
-     *       those of {@link #staticUseCalls}.
+     *       JmcUntrackedArrays} and {@link JmcEnumState}, one with a finalizer also those of {@link
+     *       JmcFinalizerClass}, and, with managed static initialization, those of {@link
+     *       #staticUseCalls}.
      *   <li><b>Transformation chain.</b> A single {@link org.objectweb.asm.ClassReader#accept} drives
      *       the bytes through the chained visitors (outermost first): {@link JmcWaitNotifyVisitor} →
      *       {@link JmcStaticMethodVisitor} → {@link JmcSyncMethodVisitor} → the first parts of {@link
@@ -81,7 +83,8 @@ public class JmcVisitor {
      * @param level the instrumentation level controlling which visitors are applied
      * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
      *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
-     *     ({@link JmcEnumState}) are noted
+     *     ({@link JmcEnumState}), and the use of a class with a finalizer ({@link
+     *     JmcFinalizerClass}), are noted
      */
     public static byte[] transform(byte[] classFileBuffer, InstrumentationLevel level) {
         return transform(classFileBuffer, level, false);
@@ -99,7 +102,8 @@ public class JmcVisitor {
      * @param readValues whether field reads take their values from the scheduling strategy
      * @return the transformed bytes, or those of an enum or a class with a finalizer, where only the
      *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
-     *     ({@link JmcEnumState}) are noted
+     *     ({@link JmcEnumState}), and the use of a class with a finalizer ({@link
+     *     JmcFinalizerClass}), are noted
      */
     public static byte[] transform(
             byte[] classFileBuffer, InstrumentationLevel level, boolean readValues) {
@@ -189,7 +193,8 @@ public class JmcVisitor {
      *     {@code null} if there is none; it must not load a class
      * @return the transformed bytes; for an enum or a class with a finalizer those where only the
      *     accesses to array elements ({@link JmcUntrackedArrays}) and to state of enum constants
-     *     ({@link JmcEnumState}) are noted, with {@code managedStatics} also with the calls of
+     *     ({@link JmcEnumState}), and the use of a class with a finalizer ({@link
+     *     JmcFinalizerClass}), are noted, with {@code managedStatics} also with the calls of
      *     {@link #staticUseCalls}
      */
     public static byte[] transform(
@@ -231,6 +236,16 @@ public class JmcVisitor {
         syncCr.accept(syncScanVisitor, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 
 
+        // The table that the compiler adds for a switch on an enum gets no events for its
+        // accesses. Its initializer tells when it begins and ends: with managed static
+        // initialization as that of an enum does, else as that of every class does.
+        if (JmcSwitchTable.is(classFileBuffer)) {
+            ONLY_CALLS.set(true);
+            return managedStatics
+                    ? staticUseCalls(classFileBuffer)
+                    : JmcSwitchTable.bracketed(classFileBuffer);
+        }
+
         // Phase 2: early opt-outs. Enums and classes with finalizers do not go through the main
         // chain; with managed static initialization they get the calls of staticUseCalls.
         ClassReader enumCr = new ClassReader(classFileBuffer);
@@ -243,7 +258,7 @@ public class JmcVisitor {
 
         if (enumVisitor.isEnum()) {
             ONLY_CALLS.set(true);
-            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy, true);
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 
@@ -255,7 +270,9 @@ public class JmcVisitor {
 
         if (finalizerVisitor.hasFinalizer()) {
             ONLY_CALLS.set(true);
-            byte[] noted = JmcUntrackedArrays.note(classFileBuffer, level, hierarchy);
+            byte[] noted =
+                    JmcFinalizerClass.note(
+                            JmcUntrackedArrays.note(classFileBuffer, level, hierarchy, false));
             return managedStatics ? staticUseCalls(noted) : noted;
         }
 
@@ -311,7 +328,8 @@ public class JmcVisitor {
     /**
      * Tells whether the last transformation by the calling thread was of a class that gets no
      * instrumentation besides the calls that initialize the classes it uses and those for state
-     * of enum constants: an enum or a class with a finalizer. Clears the answer.
+     * of enum constants: an enum, a class with a finalizer, or the table that the compiler adds
+     * for a {@code switch} on an enum. Clears the answer.
      *
      * @return whether the class got at most those calls
      */
@@ -357,6 +375,7 @@ public class JmcVisitor {
             accept(
                     cr,
                     managedChain(
+                            cr,
                             guarded,
                             syncScanData,
                             staticScan,
@@ -376,7 +395,13 @@ public class JmcVisitor {
             innermost = cw;
         } else {
             innermost = new JmcReadWriteVisitor.ReadWriteClassVisitor(
-                            cw, readValues, withoutArrays, hierarchy);
+                            cw,
+                            readValues,
+                            withoutArrays,
+                            hierarchy,
+                            new EarlyFinalFields(hierarchy),
+                            cr,
+                            new WritesBeforeSuper(cr));
         }
 
         innermost = new JmcThreadNameVisitor(innermost, hierarchy);
@@ -400,7 +425,7 @@ public class JmcVisitor {
                         new JmcStaticMethodVisitor(
                                 new JmcSyncMethodVisitor(replacing, syncScanData),
                                 level != InstrumentationLevel.SYNC_POINTS_ONLY));
-        accept(cr, cv);
+        accept(cr, tellsCreations(readValues, level) ? new JmcCreationVisitor(cv, hierarchy) : cv);
         return cw.toByteArray();
     }
 
@@ -411,6 +436,7 @@ public class JmcVisitor {
      * JmcManagedStaticVisitor} as the last transforming visitor; between it and the class writer
      * stands {@link JmcMemberCountGuard}, which refuses a class with too many fields or methods.
      *
+     * @param cr the class
      * @param cw the end of the chain: the class writer behind its member-count guard
      * @param syncScanData the result of the pre-scan for synchronized methods and blocks
      * @param staticScan the result of the pre-pass over the class's static fields
@@ -425,6 +451,7 @@ public class JmcVisitor {
      * @return the outermost visitor of the chain
      */
     private static ClassVisitor managedChain(
+            ClassReader cr,
             ClassVisitor cw,
             JmcSyncScanData syncScanData,
             JmcStaticInitScan staticScan,
@@ -441,7 +468,10 @@ public class JmcVisitor {
                             readValues,
                             staticScan.getEmittedFinalStatics(),
                             withoutArrays,
-                            hierarchy);
+                            hierarchy,
+                            new EarlyFinalFields(hierarchy),
+                            cr,
+                            new WritesBeforeSuper(cr));
         }
         inner = new JmcThreadNameVisitor(inner, hierarchy);
         // sees what the visitors before it have not replaced
@@ -460,7 +490,13 @@ public class JmcVisitor {
         // Inside the visitor of synchronized methods: the call then stands before the monitor of
         // a static synchronized method is taken, as the JVM initializes the class before it.
         inner = new JmcStaticUseVisitor(inner);
-        return new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        ClassVisitor outer = new JmcWaitNotifyVisitor(new JmcSyncMethodVisitor(inner, syncScanData));
+        return tellsCreations(readValues, level) ? new JmcCreationVisitor(outer, hierarchy) : outer;
+    }
+
+    /** Whether the created objects are told: for a strategy that gives the values of fields. */
+    private static boolean tellsCreations(boolean readValues, InstrumentationLevel level) {
+        return readValues && level != InstrumentationLevel.SYNC_POINTS_ONLY;
     }
 
     /**

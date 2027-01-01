@@ -64,7 +64,7 @@ public class SchedulingStrategyFactory {
             return new org.mpi_sws.jmc.strategies.state.StateStrategy(config.getSeed(), config.getReportPath());
         } else if (name.equals("must")) {
             return org.mpi_sws.jmc.strategies.must.MustStrategy.create(
-                    config.getSeed(), config.getReportPath());
+                    config.getSeed(), config.getReportPath(), config.getSolver());
         } else if (name.equals("pct")) {
             return new PCTSchedulingStrategy(
                     config.getSeed(), config.getReportPath(), config.getBugDepth());

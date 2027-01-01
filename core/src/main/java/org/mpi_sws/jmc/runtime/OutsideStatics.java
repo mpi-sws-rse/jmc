@@ -271,14 +271,16 @@ public final class OutsideStatics {
                 frames ->
                         frames.filter(f -> isInitializer(f.getMethodName()))
                                 .findFirst()
-                                .map(
-                                        f ->
-                                                !f.getMethodName().equals("<clinit>")
-                                                        && !f.getDeclaringClass().isInterface())
+                                .map(OutsideStatics::runsAgain)
                                 .orElse(false));
     }
 
-    private static boolean isInitializer(String method) {
+    /** Whether every execution runs the initializer of this frame again. */
+    static boolean runsAgain(StackWalker.StackFrame initializer) {
+        return !initializer.getMethodName().equals("<clinit>") && !initializer.getDeclaringClass().isInterface();
+    }
+
+    static boolean isInitializer(String method) {
         return method.equals("<clinit>")
                 || method.startsWith("$staticInit")
                 || method.startsWith("$jmc$staticInit");

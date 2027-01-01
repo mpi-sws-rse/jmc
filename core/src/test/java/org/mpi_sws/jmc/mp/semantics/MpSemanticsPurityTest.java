@@ -69,7 +69,7 @@ public class MpSemanticsPurityTest {
      * named here before it exists turns every purity test red rather than green.
      */
     private static final List<String> CORE_PACKAGES =
-            List.of("events", "graph", "consistency", "semantics");
+            List.of("events", "graph", "consistency", "semantics", "symbolic");
 
     /** The package prefixes the dependency rule forbids, in source (dotted) form. */
     private static final List<String> FORBIDDEN_DOTTED =

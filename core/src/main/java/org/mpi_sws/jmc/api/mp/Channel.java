@@ -11,6 +11,8 @@ import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValue;
 import org.mpi_sws.jmc.runtime.scheduling.MpDeliveryValueAdapter;
 import org.mpi_sws.jmc.runtime.scheduling.MpFaultValue;
+import org.mpi_sws.jmc.strategies.mp.ApiCallers;
+import org.mpi_sws.jmc.strategies.mp.CallMarks;
 
 import java.util.Objects;
 import java.util.Optional;
@@ -32,14 +34,24 @@ import java.util.function.Predicate;
  * <p><b>The predicate is evaluated by the strategy, not here.</b> Filtering candidates in this
  * class would collapse the choice to a single candidate, but which send a receive reads is the
  * strategy's choice. The predicate must be pure and deterministic: the strategy may evaluate it
- * many times, against many candidates, and again in a re-execution. It is evaluated
+ * many times, against many candidates, and again in a re-execution. So it must terminate, and no later action of a
+ * process may depend on whether, when, how often, in which order or on which thread it was evaluated. It is evaluated
  * <em>inside the strategy</em>, on the thread of the requester or of a later sender, so it must
- * read only its argument and captured locals or final fields: a guard that touches instrumented
+ * read only its argument and captured values that do not change any more: a guard that touches instrumented
  * shared state or calls any JMC API re-enters the runtime from inside the strategy, which may
  * detect it and fail the run. The safe idioms are record accessors on the message and constants
  * captured at the receive site.
  *
- * <p><b>A guard depends only on the message and its captured values, and never calls the
+ * <p><b>The guard of a receive is a function of the message alone</b>, for fixed captured values. Guards may be
+ * retained and reevaluated after their receive returns and across reexecution. Their captured inputs must remain
+ * unchanged. Without this premise, executions may be missed even when no diagnostic is reported. A failure may also be
+ * reported that no execution of the program has, so either verdict of a check can be wrong. For example, a guard
+ * {@code m -> !seen.contains(id(m))} over a set {@code seen} that the process adds to later breaks the premise.
+ * Capture a copy instead: {@code Set<Integer> before = Set.copyOf(seen)}. Not every Java predicate is a legal guard,
+ * and a strategy that evaluates guards again detects some violations only: passing its checks does not establish
+ * purity or stable captures.
+ *
+ * <p><b>A guard depends only on the message and its captured, unchanging values, and never calls the
  * runtime</b> (not even {@link MpProcess#self()}; capture the id at the receive site instead).
  * A guard has no current task under any strategy: a runtime call in it throws, and the check fails
  * also if the guard catches the exception. Must reports a guard that throws there, for whatever
@@ -82,16 +94,18 @@ public final class Channel {
      * @param value the message (an immutable value; see {@link MpMessage})
      */
     public static void send(CommunicationModel model, Visibility visibility, Tid dst, MpMessage value) {
+        ApiCallers.note();
         Objects.requireNonNull(visibility, "visibility");
         send(model, annotation(visibility), dst, value);
     }
 
     private static void send(CommunicationModel model, Annotation annotation, Tid dst, MpMessage value) {
+        CallMarks caller = ApiCall.enter("send");
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(dst, "dst");
         Objects.requireNonNull(value, "value");
         MpThread.exitIfStale();
-        JmcRuntime.updateEvent(
+        JmcRuntime.updateEvent(ApiCall.event(
                 new JmcRuntimeEvent.Builder()
                         .type(JmcRuntimeEvent.Type.MP_SEND_EVENT)
                         .taskId(JmcRuntime.currentTask())
@@ -99,9 +113,11 @@ public final class Channel {
                         .param("dst", dst)
                         .param("value", value)
                         .param("annotation", annotation)
-                        .build());
-        JmcRuntime.yield();
+                        .build()));
+        Object answer = JmcRuntime.yield();
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
+        MpThread.exitCall(caller);
     }
 
     /**
@@ -145,6 +161,7 @@ public final class Channel {
      * @return the message read
      */
     public static MpMessage recv(CommunicationModel model, Visibility visibility, Predicate<MpMessage> guard) {
+        ApiCallers.note();
         Objects.requireNonNull(visibility, "visibility");
         return recv(model, annotation(visibility), guard);
     }
@@ -178,12 +195,15 @@ public final class Channel {
     }
 
     private static MpMessage recv(CommunicationModel model, Annotation annotation, Predicate<MpMessage> guard) {
-        MpDeliveryValue d = request(model, guard, true, annotation);
+        CallMarks caller = ApiCall.enter("recv");
+        MpDeliveryValue d = request(caller, model, guard, true, annotation);
         if (d.isBottom()) {
             throw new IllegalStateException(
                     "contract violation: the strategy answered ⊥ to a blocking receive");
         }
-        return d.value();
+        MpMessage value = d.value();
+        MpThread.exitCall(caller);
+        return value;
     }
 
     /**
@@ -257,6 +277,7 @@ public final class Channel {
      */
     public static Optional<MpMessage> tryRecv(
             CommunicationModel model, Visibility visibility, Predicate<MpMessage> guard) {
+        ApiCallers.note();
         Objects.requireNonNull(visibility, "visibility");
         return tryRecv(model, annotation(visibility), guard);
     }
@@ -292,8 +313,11 @@ public final class Channel {
 
     private static Optional<MpMessage> tryRecv(
             CommunicationModel model, Annotation annotation, Predicate<MpMessage> guard) {
-        MpDeliveryValue d = request(model, guard, false, annotation);
-        return d.isBottom() ? Optional.empty() : Optional.of(d.value());
+        CallMarks caller = ApiCall.enter("tryRecv");
+        MpDeliveryValue d = request(caller, model, guard, false, annotation);
+        Optional<MpMessage> value = d.isBottom() ? Optional.empty() : Optional.of(d.value());
+        MpThread.exitCall(caller);
+        return value;
     }
 
     private static Annotation annotation(Visibility visibility) {
@@ -331,6 +355,7 @@ public final class Channel {
      * Emits a receive request, yields, and unwraps the strategy's answer; an answer of an
      * unexpected kind fails loudly.
      *
+     * @param caller what {@link ApiCall#enter} returned: the marks of the calling task, whose call is open
      * @param model the communication model
      * @param guard the receive predicate
      * @param blocking whether the receive is blocking
@@ -340,7 +365,8 @@ public final class Channel {
      * @throws JmcUnsupportedEventException if the strategy does not answer with a delivery
      */
     private static MpDeliveryValue request(
-            CommunicationModel model, Predicate<MpMessage> guard, boolean blocking, Annotation annotation) {
+            CallMarks caller, CommunicationModel model, Predicate<MpMessage> guard, boolean blocking,
+            Annotation annotation) {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(guard, "guard");
         MpThread.exitIfStale();
@@ -354,9 +380,10 @@ public final class Channel {
                         .param("annotation", annotation)
                         .build();
         MpThread.exitIfStale();
-        Object answer = JmcRuntime.updateEventAndYield(request);
+        Object answer = JmcRuntime.updateEventAndYield(ApiCall.event(request));
         // A process woken because its iteration was reset gets null here: end it silently .
         MpThread.exitIfStale();
+        MpThread.confirm(caller, answer);
         if (answer instanceof MpFaultValue f) {
             // The strategy detected a fault elsewhere and chose this task to report it.
             throw HaltExecutionException.error(f.message());

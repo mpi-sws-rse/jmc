@@ -72,6 +72,7 @@ public final class SummaryExporter {
      * @param encoder encodes payloads
      * @param failedAssertion the tasks whose assertion failed
      * @return the summary
+     * @throws IllegalArgumentException also if the graph has a symbolic condition ({@link MpLabel.Constraint})
      */
     public static Summary summarize(
             ExecutionGraph g,
@@ -79,6 +80,8 @@ public final class SummaryExporter {
             Collection<String> visibleRoles,
             MpValueEncoder encoder,
             Set<Long> failedAssertion) {
+        // In every thread, also of an invisible role: the path constraint is that of the whole graph.
+        g.threads().values().forEach(events -> events.forEach(SummaryExporter::refuseConstraint));
         List<String> roles = MpValueEncoder.sortedRoles(visibleRoles);
         Map<String, Long> taskOfRole = new HashMap<>();
         roleOfTask.forEach((task, role) -> {
@@ -149,8 +152,10 @@ public final class SummaryExporter {
      * @param g the graph
      * @param e an event of {@code g}
      * @return whether {@code e} is in its thread's word
+     * @throws IllegalArgumentException if {@code e} is a symbolic condition ({@link MpLabel.Constraint})
      */
     public static boolean observed(ExecutionGraph g, GraphEvent e) {
+        refuseConstraint(e);
         if (e.label().hidden()) {
             return false;
         }
@@ -158,6 +163,14 @@ public final class SummaryExporter {
             return true;
         }
         return e.isRecv() && g.rf(e.key()).isPresent();
+    }
+
+    /** A summary has no place for a constraint, and without it would stand for executions that do not exist. */
+    private static void refuseConstraint(GraphEvent e) {
+        if (e.label() instanceof MpLabel.Constraint) {
+            throw new IllegalArgumentException("event " + e.key() + " is a symbolic condition; a summary would lose the"
+                    + " path constraint, so it is refused");
+        }
     }
 
     /**

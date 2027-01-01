@@ -10,8 +10,10 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Stack;
+import java.util.TreeSet;
 import java.util.Vector;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
@@ -19,6 +21,7 @@ import java.util.function.Supplier;
 import java.util.logging.Logger;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
 import org.mpi_sws.jmc.test.statics.EnumConstantStateTest.CalledFromOutside;
+import org.mpi_sws.jmc.uninstrumented.LibraryMode;
 import org.mpi_sws.jmc.uninstrumented.StepCaller;
 
 /**
@@ -1281,5 +1284,166 @@ final class EnumConstantStatePrograms {
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Is used by reflection only; each program has a field of its own. */
+    enum Reflected {
+        ONE("a", 5);
+
+        static int count;
+        static final List<String> ALL = new ArrayList<>();
+
+        int written;
+        final List<String> names = new ArrayList<>();
+        final String label;
+        final Integer number;
+        final String replaced;
+
+        Reflected(String label, Integer number) {
+            this.label = label;
+            this.number = number;
+            this.replaced = label;
+        }
+    }
+
+    private static Object read(Class<?> type, String name, Object object) {
+        try {
+            return type.getDeclaredField(name).get(object);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Java gives 0. */
+    static Object readsStaticByReflection() {
+        return read(Reflected.class, "count", null);
+    }
+
+    /** Java gives an empty list. */
+    static Object readsStaticListByReflection() {
+        return read(Reflected.class, "ALL", null);
+    }
+
+    /** Java gives an empty list. */
+    static Object readsListByReflection() {
+        return read(Reflected.class, "names", Reflected.ONE);
+    }
+
+    /** Java gives "a 5". */
+    static String readsValuesByReflection() {
+        return read(Reflected.class, "label", Reflected.ONE)
+                + " "
+                + read(Reflected.class, "number", Reflected.ONE);
+    }
+
+    /** Java lets the program write the final field, since it is not static, and gives "b". */
+    static Object writesFinalByReflection() {
+        try {
+            Field field = Reflected.class.getDeclaredField("replaced");
+            field.setAccessible(true);
+            field.set(Reflected.ONE, "b");
+            return field.get(Reflected.ONE);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Only writes. Java gives 7. */
+    static int setsIntByReflection() {
+        try {
+            Reflected.class.getDeclaredField("written").setInt(Reflected.ONE, 7);
+            return 7;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The class of the constant declares the field. */
+    enum ReflectedBody {
+        ONE {
+            int own;
+        }
+    }
+
+    /** Java gives 0. */
+    static Object readsFieldOfBodyByReflection() {
+        return read(ReflectedBody.ONE.getClass(), "own", ReflectedBody.ONE);
+    }
+
+    /** Java gives 0. */
+    static Object readsLibraryModeByReflection() {
+        return read(LibraryMode.class, "uses", LibraryMode.ONE);
+    }
+
+    /** Java gives "ONE SECONDS". */
+    static String readsConstantsOfOthersByReflection() {
+        return read(LibraryMode.class, "ONE", null) + " " + read(TimeUnit.class, "SECONDS", null);
+    }
+
+    /** Nothing in it can change. */
+    enum Harmless {
+        ONE,
+        TWO;
+
+        final int number = ordinal() + 1;
+    }
+
+    /** As {@link Harmless}, with a text. */
+    enum HarmlessWithText {
+        ONE,
+        TWO;
+
+        final int number = ordinal() + 1;
+        final String text = name() + "!";
+    }
+
+    /** Reads every field, and gives those that no compiler adds with their values, sorted. */
+    private static String fieldsOf(Enum<?> constant) {
+        TreeSet<String> found = new TreeSet<>();
+        try {
+            for (Field field : constant.getDeclaringClass().getDeclaredFields()) {
+                field.setAccessible(true);
+                Object value = field.get(constant);
+                if (!field.isSynthetic()) {
+                    found.add(field.getName() + "=" + value);
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+        return found.toString();
+    }
+
+    /** Java gives "[ONE=ONE, TWO=TWO, number=2]". */
+    static String readsAllFieldsOfHarmless() {
+        return fieldsOf(Harmless.TWO);
+    }
+
+    /** Java gives "[ONE=ONE, TWO=TWO, number=2, text=TWO!]". */
+    static String readsAllFieldsOfHarmlessWithText() {
+        return fieldsOf(HarmlessWithText.TWO);
+    }
+
+    /** Is changed by reflection outside a check; the program of the check uses its name only. */
+    enum ReflectedOutside {
+        ONE;
+
+        int n;
+    }
+
+    /** Java gives 6. */
+    static int writesReflectedOutside() {
+        try {
+            Field field = ReflectedOutside.class.getDeclaredField("n");
+            field.set(ReflectedOutside.ONE, 5);
+            field.setInt(ReflectedOutside.ONE, field.getInt(ReflectedOutside.ONE) + 1);
+            return (Integer) field.get(ReflectedOutside.ONE);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String usesNameOfReflectedOutside() {
+        return ReflectedOutside.ONE.name();
     }
 }
