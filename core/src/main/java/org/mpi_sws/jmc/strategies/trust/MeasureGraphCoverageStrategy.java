@@ -197,6 +197,12 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
 
     /** {@inheritDoc} */
     @Override
+    public boolean repeatsExecutions() {
+        return this.schedulingStrategy.repeatsExecutions();
+    }
+
+    /** {@inheritDoc} */
+    @Override
     public boolean knowsUpdateEvents() {
         return this.schedulingStrategy.knowsUpdateEvents();
     }
@@ -347,6 +353,11 @@ public class MeasureGraphCoverageStrategy implements SchedulingStrategy {
                 Paths.get(config.getRecordPath(), "coverage.json").toString(), json);
 
         LOGGER.info("Covered graphs: {}", coveredGraphs.size());
+    }
+
+    @Override
+    public boolean endsExecutionAtDeadlock() {
+        return schedulingStrategy.endsExecutionAtDeadlock();
     }
 
     @Override

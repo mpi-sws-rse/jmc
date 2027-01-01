@@ -1,6 +1,7 @@
 package org.mpi_sws.jmc.test.staticinit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +33,13 @@ import org.mpi_sws.jmc.checker.exceptions.JmcCheckerException;
 class UnseenInitialiserWarningTest {
 
     private static final String LOGGER = "org.mpi_sws.jmc.checker.OneCheck";
+
+    /** The first uses by code that is not instrumented which a check misses without a further message. */
+    private static final List<String> UNSEEN_USES =
+            List.of(
+                    "by reflection, a method or variable handle or Class.forName",
+                    "creates an object of it with an argument that reads what the initialiser writes",
+                    "reads a static field of a subclass that has a finalizer or is marked to be ignored");
 
     @TempDir Path reports;
 
@@ -85,13 +93,20 @@ class UnseenInitialiserWarningTest {
         return "on".equals(System.getProperty("jmc.managedStatics"));
     }
 
-    /** Asserts that the warning, if there is one, comes once, before the executions. */
+    /**
+     * Asserts that the warning, if there is one, comes once, before the executions, and names the uses that a check
+     * misses. A subclass that is not instrumented is none of them: it ends the check as not supported.
+     */
     private static void assertSteps(List<String> steps, int executions) {
         List<String> rest = new ArrayList<>(steps);
         if (isManaged()) {
             String warning = rest.remove(0);
             assertTrue(warning.startsWith("With jmcManagedStatics=on, "), warning);
-            assertTrue(warning.contains("extends it and has a static initialiser of its own"), warning);
+            for (String use : UNSEEN_USES) {
+                assertTrue(warning.contains(use), warning);
+            }
+            assertFalse(warning.contains("extends it"), warning);
+            assertFalse(warning.contains("static initialiser of its own"), warning);
         }
         assertEquals(Collections.nCopies(executions, "execution"), rest);
     }

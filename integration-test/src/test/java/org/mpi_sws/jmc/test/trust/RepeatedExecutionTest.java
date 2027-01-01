@@ -140,10 +140,7 @@ public class RepeatedExecutionTest {
         "random number, RANDOM",
         "random number before a join, FIFO",
         "random number before a join, LIFO",
-        "random number before a join, RANDOM",
-        "random number of a halted thread, FIFO",
-        "random number of a halted thread, LIFO",
-        "random number of a halted thread, RANDOM"
+        "random number before a join, RANDOM"
     })
     public void randomNumber(String what, SchedulingPolicy policy) {
         String message =
@@ -151,14 +148,20 @@ public class RepeatedExecutionTest {
         assertTrue(
                 message.contains("REACTIVE_EVENT_RANDOM_VALUE is not supported by the strategy"),
                 message);
-        // A halted thread can ask before main ends or after it.
-        assertTrue(ends.size() <= (what.contains("halted") ? 1 : 0), "complete executions: " + ends);
+        assertEquals(List.of(), ends);
     }
 
-    /** The same program as in {@link #randomNumber}, without the number. */
+    /** A halted thread asks for no number: the check ends as without it. */
     @Order(2)
     @ParameterizedTest
-    @CsvSource({"halted thread, FIFO", "halted thread, LIFO", "halted thread, RANDOM"})
+    @CsvSource({
+        "halted thread, FIFO",
+        "halted thread, LIFO",
+        "halted thread, RANDOM",
+        "random number of a halted thread, FIFO",
+        "random number of a halted thread, LIFO",
+        "random number of a halted thread, RANDOM"
+    })
     public void haltedThread(String what, SchedulingPolicy policy) throws Exception {
         JmcModelCheckerReport report = check(what, policy);
         assertEquals(List.of(2, 2), ends);

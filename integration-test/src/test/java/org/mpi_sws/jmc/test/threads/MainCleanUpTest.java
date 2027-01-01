@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -11,6 +12,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -28,6 +30,9 @@ import org.mpi_sws.jmc.runtime.HaltExecutionException;
 import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.strategies.RandomSchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategy;
+import org.mpi_sws.jmc.strategies.SchedulingStrategyConfiguration;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 
 /** What the clean-up of main throws after an assumption has stopped main is no failure. */
 class MainCleanUpTest {
@@ -246,24 +251,21 @@ class MainCleanUpTest {
         }
     }
 
-    /** After an assumption of main the other tasks go on, and could see what the operation does. */
+    /** The clean-up runs when the other tasks have come to their end: nobody could see what the operation does. */
     @ParameterizedTest
-    @CsvSource({"random, true", "random, false", "pct, true", "pct, false"})
-    void aRefusedOperationAfterAnAssumptionEndsTheCheck(String strategy, boolean caught) {
-        JmcCheckerException e =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () ->
-                                run(
-                                        strategy,
-                                        () -> {
-                                            try {
-                                                JmcAssume.assume(false);
-                                            } finally {
-                                                choose(caught);
-                                            }
-                                        }));
-        assertTrue(e.getMessage().contains("not supported"), e.getMessage());
+    @CsvSource({"random, true", "random, false", "pct, true", "pct, false", "trust, true", "trust, false"})
+    void aRefusedOperationAfterAnAssumptionIsNoFailure(String strategy, boolean caught) throws Exception {
+        JmcModelCheckerReport report =
+                run(
+                        strategy,
+                        () -> {
+                            try {
+                                JmcAssume.assume(false);
+                            } finally {
+                                choose(caught);
+                            }
+                        });
+        assertSameAsWithoutCleanUp(strategy, report);
     }
 
     /** Main waits for the result of a task that an assumption has halted, and never gets it. */
@@ -332,7 +334,7 @@ class MainCleanUpTest {
 
     /** Throws what it is given on a write or an acquire by a stopped task, up to a number of times. */
     @JmcIgnoreInstrumentation
-    private static final class Failing extends RandomSchedulingStrategy {
+    private static class Failing extends RandomSchedulingStrategy {
         private final RuntimeException error;
         private int left;
 
@@ -356,19 +358,38 @@ class MainCleanUpTest {
         }
     }
 
+    @JmcIgnoreInstrumentation
+    private static final class FailingEstimator extends Failing implements EstimationStrategy {
+        private FailingEstimator(String reportPath, RuntimeException error, int times) {
+            super(reportPath, error, times);
+        }
+
+        @Override
+        public void recordEstimation() {}
+    }
+
+    private static int runsWithCleanUp(RuntimeException ofStrategy, int times, Consumer<ReentrantLock> cleanUp)
+            throws Exception {
+        return runs(c -> new Failing(c.getReportPath(), ofStrategy, times), cleanUp);
+    }
+
+    private static int runsUnderAnEstimator(RuntimeException ofStrategy, int times, Consumer<ReentrantLock> cleanUp)
+            throws Exception {
+        return runs(c -> new FailingEstimator(c.getReportPath(), ofStrategy, times), cleanUp);
+    }
+
     /**
      * Checks a program with a clean-up of a stopped main under a strategy that throws in it.
      *
-     * @param times how often the strategy throws
      * @return how often the program has run
      */
-    private static int runsWithCleanUp(RuntimeException ofStrategy, int times, Consumer<ReentrantLock> cleanUp)
+    private static int runs(
+            Function<SchedulingStrategyConfiguration, SchedulingStrategy> strategy, Consumer<ReentrantLock> cleanUp)
             throws Exception {
         int[] runs = {0};
         new JmcModelChecker(
                         new JmcCheckerConfiguration.Builder()
-                                .strategyConstructor(
-                                        c -> new Failing(c.getReportPath(), ofStrategy, times))
+                                .strategyConstructor(strategy::apply)
                                 .numIterations(ITERATIONS)
                                 .reportPath("build/test-results/main-clean-up")
                                 .build())
@@ -426,13 +447,16 @@ class MainCleanUpTest {
         };
     }
 
-    /** An execution that the strategy gives up during the clean-up is run again and not counted. */
+    /**
+     * An execution that the strategy gives up during the clean-up is run again and not counted. Only an estimator is
+     * told of the clean-up.
+     */
     @ParameterizedTest
     @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "lockAndUnlock"})
     void aReexecutionAskedForInTheCleanUpIsNotCounted(String cleanUp) throws Exception {
         assertEquals(
                 ITERATIONS + 3,
-                runsWithCleanUp(HaltExecutionException.reexecutionNeeded(), 3, cleanUp(cleanUp)));
+                runsUnderAnEstimator(HaltExecutionException.reexecutionNeeded(), 3, cleanUp(cleanUp)));
     }
 
     /** A defect of the strategy is not hidden by the stop of main, also if the program catches it. */
@@ -443,9 +467,19 @@ class MainCleanUpTest {
                 assertThrows(
                         JmcCheckerException.class,
                         () ->
-                                runsWithCleanUp(
+                                runsUnderAnEstimator(
                                         new IllegalStateException("defect"), 1, cleanUp(cleanUp)));
         assertTrue(e.getMessage().contains("defect"), e.getMessage());
+    }
+
+    /** The strategy is not told of the clean-up, so it cannot give the execution up or fail there. */
+    @ParameterizedTest
+    @ValueSource(strings = {"write", "writeAndThrow", "writeAndCatch", "lockAndUnlock"})
+    void theStrategyIsNotToldOfTheCleanUp(String cleanUp) throws Exception {
+        for (RuntimeException e :
+                List.of(HaltExecutionException.reexecutionNeeded(), new IllegalStateException("defect"))) {
+            assertEquals(ITERATIONS, runsWithCleanUp(e, 3, cleanUp(cleanUp)));
+        }
     }
 
     /** Trust refuses the wait, which is of no importance after the stop. */

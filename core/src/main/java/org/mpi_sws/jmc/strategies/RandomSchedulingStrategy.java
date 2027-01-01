@@ -12,8 +12,10 @@ import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.JmcUnsupportedEventException;
 import org.mpi_sws.jmc.runtime.scheduling.PrimitiveValue;
 import org.mpi_sws.jmc.runtime.scheduling.SchedulingChoice;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.tracker.TrackActiveTasksStrategy;
 import org.mpi_sws.jmc.util.FileUtil;
+import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.mp.MpAwareStrategy;
 
 import java.nio.file.Paths;
@@ -60,6 +62,9 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     /** The running iteration. */
     private int iteration;
 
+    /** Whether an assumption of a task has failed in this iteration, which is then counted as a blocked one. */
+    private boolean assumptionFailed;
+
     /**
      * Constructs a new RandomSchedulingStrategy object.
      *
@@ -93,6 +98,7 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             deadlocks = 0;
         }
         this.iteration = iteration;
+        assumptionFailed = false;
         report.setReplaySeed(random.getSeed());
         LOGGER.debug("Seed for iteration {} is {}", iteration, random.getSeed());
         randomValueMap.clear();
@@ -140,6 +146,10 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             // A refused call can end a thread that holds a lock. The check then ends with the refusal.
             return true;
         }
+        if (assumptionFailed && isOnlyWaitingForEver(false)) {
+            LOGGER.debug("Iteration {} ends as blocked: only failed assumptions hold tasks.", iteration);
+            return true;
+        }
         String unsupported = waitThatJavaHasNot();
         if (unsupported == null) {
             unsupported = JmcRuntime.missingWakeUp();
@@ -149,6 +159,11 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             if (!JmcRuntime.hasTaskFailure()) {
                 JmcRefusal.record(unsupported);
             }
+            return true;
+        }
+        if (assumptionFailed) {
+            // Counted already. The other tasks can be in a deadlock of their own; that cannot be told apart here.
+            LOGGER.debug("Iteration {} ends as blocked: an assumption of a task has failed.", iteration);
             return true;
         }
         LOGGER.warn(
@@ -228,6 +243,18 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
             throw JmcRefusal.recorded(
                     new JmcUnsupportedEventException(type, getClass().getSimpleName()));
         }
+        if (type == JmcRuntimeEvent.Type.ASSUME_EVENT
+                && Boolean.FALSE.equals(event.getParam("result"))
+                && !(this instanceof MpAwareStrategy)
+                && !(this instanceof EstimationStrategy)) {
+            // The task waits here for ever. It is stopped with the other waiting tasks at the end of the execution, so
+            // no task sees what its clean-up does.
+            waitForEver(event.getTaskId());
+            if (!assumptionFailed) {
+                assumptionFailed = true;
+                countDeadlock();
+            }
+        }
         if (event.getType() == JmcRuntimeEvent.Type.REACTIVE_EVENT_RANDOM_VALUE) {
             Long taskId = event.getTaskId();
             Integer bits = event.getParam("bits");
@@ -263,6 +290,12 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     @Override
     public void replayRecordedTrace() throws JmcCheckerException {
         // TODO: complete this
+    }
+
+    /** The recorded trace is not read, so the check has to run again. */
+    @Override
+    public boolean followsRecordedTrace() {
+        return false;
     }
 
     /**
@@ -394,5 +427,11 @@ public class RandomSchedulingStrategy extends TrackActiveTasksStrategy
     @Override
     public boolean missesRacesOnArrayElements() {
         return true;
+    }
+
+    /** {@inheritDoc} Not for a subclass that estimates: it derives a number from the executions. */
+    @Override
+    public StaticInitRules staticInitRules() {
+        return this instanceof EstimationStrategy ? StaticInitRules.NONE : StaticInitRules.ORDERED;
     }
 }

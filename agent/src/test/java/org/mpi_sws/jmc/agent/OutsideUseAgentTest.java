@@ -60,6 +60,12 @@ class OutsideUseAgentTest {
     /** An interface inside the packages that is not public. */
     static final String PACKAGE_ONLY = INSIDE + "PackageOnly";
 
+    /** A class inside the packages with an initializer. */
+    static final String HEIRS_BASE = "org.mpi_sws.jmcagentfixtures.heirs.Base";
+
+    /** A subclass of {@link #HEIRS_BASE} that is outside and has static state of its own. */
+    static final String HEIR = "org.mpi_sws.jmcoutside.heirs.Heir";
+
     private static final String OUTSIDE = "org.mpi_sws.jmcoutside.";
 
     private static final String ON = ",jmcManagedStatics=on";
@@ -431,11 +437,21 @@ class OutsideUseAgentTest {
 
     /**
      * The same again, but the loader that defines the outside class gives its class file. The
-     * loader of the transformed class still has none, so the agent loads the class.
+     * loader of the transformed class still has none, so the agent loads the class. It scans the
+     * class file and finds the superclass {@code Names}, which has static state.
      */
     @Test
-    void aClassOutsideThatATransformationLoadsWithAClassFileIsSupported() throws Exception {
+    void aSubclassOutsideThatATransformationLoadsWithAClassFileIsRefused() throws Exception {
         Run run = run("file-given", ON);
+        run.loaded(LOW, true);
+        run.fact("FIRST", OutsideHeirAgentTest.refusal(LOW, INSIDE + "Names"));
+        run.fact("FIRST_STARTED", 1);
+    }
+
+    /** Here the outside class extends no class inside, and its class file has no use. */
+    @Test
+    void aClassOutsideThatATransformationLoadsWithAClassFileIsSupported() throws Exception {
+        Run run = run("file-given-no-subclass", ON);
         run.loaded(LOW, true);
         run.passed("FIRST");
     }
@@ -747,5 +763,41 @@ class OutsideUseAgentTest {
         Run run = run("counter", ON, early, Collections.emptyList());
         run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(INSIDE + "Names"));
         run.fact("FIRST_STARTED", 1);
+    }
+
+    /**
+     * With an outside subclass the JVM also loads the class inside that it extends, so that class
+     * has no instrumentation, and the message names it: a class without instrumentation comes
+     * before a subclass outside, which is found as well. The checked program uses neither.
+     */
+    @Test
+    void anOutsideSubclassThatIsLoadedBeforeTheAgentIsRefused() throws Exception {
+        List<String> early = loadedEarly(HEIR);
+        Run run = run("counter", ON, early, Collections.emptyList());
+        run.loaded(HEIR, true);
+        run.fact("FIRST", JmcOutsideUseRecordTest.insideUnseen(HEIRS_BASE));
+        run.fact("FIRST_STARTED", 1);
+        run("counter", OFF, early, Collections.emptyList()).passed("FIRST");
+    }
+
+    /**
+     * The outside subclass is loaded while another class is transformed, so the agent is not
+     * shown it. The class inside was shown before. The comparison of the loaded classes at the
+     * end of the execution finds the subclass and reads its class file. The first program does
+     * not use it. The second one is correct and does; its assertion would fail.
+     */
+    @Test
+    void anOutsideSubclassThatIsLoadedUnseenIsRefused() throws Exception {
+        Run on = run("loader-loads-heir", ON);
+        on.loadedDuringTheTransformation(HEIR);
+        String refusal = OutsideHeirAgentTest.refusal(HEIR, HEIRS_BASE);
+        on.fact("FIRST", refusal);
+        on.fact("FIRST_STARTED", 1);
+        on.fact("SECOND", refusal);
+        on.fact("SECOND_STARTED", 1);
+
+        Run off = run("loader-loads-heir", OFF);
+        off.passed("FIRST");
+        off.passed("SECOND");
     }
 }

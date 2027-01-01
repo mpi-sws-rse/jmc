@@ -203,6 +203,16 @@ public interface SchedulingStrategy {
     }
 
     /**
+     * Whether the strategy runs the beginning of an earlier execution again and needs the program to do the
+     * same there. It cannot use a program whose random numbers differ in each execution.
+     *
+     * @return {@code true} if it does; {@code false} by default
+     */
+    default boolean repeatsExecutions() {
+        return false;
+    }
+
+    /**
      * Whether a check has to say that the strategy can miss a race on an array element, if tasks of the program
      * share one: the strategy switches tasks at the accesses to a field, but not at those to an element.
      *
@@ -271,6 +281,16 @@ public interface SchedulingStrategy {
      */
     default String premise() {
         return null;
+    }
+
+    /**
+     * How a class may be initialized at its first use in each execution under this strategy. A subclass inherits the
+     * answer, so it has to answer itself if it cannot handle the same.
+     *
+     * @return {@link StaticInitRules#NONE} by default: it is refused
+     */
+    default StaticInitRules staticInitRules() {
+        return StaticInitRules.NONE;
     }
 
     /**

@@ -360,8 +360,8 @@ public class ConditionTest {
     }
 
     /**
-     * A thread is stopped by a false assumption and signals in its finally block: that wakes nobody,
-     * and the waiting thread is woken by the signal that comes after it.
+     * A thread is stopped by a false assumption while another one waits. It keeps the lock, and its signal in the
+     * finally block wakes nobody: the waiting thread never goes on.
      */
     private static void signalOfAStoppedThread(boolean all) throws InterruptedException {
         Lock lock = new ReentrantLock();
@@ -403,21 +403,18 @@ public class ConditionTest {
 
     @JmcCheck
     @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
-    @JmcExpectAssertionFailure
     public void signalOfAStoppedThreadRandom() throws InterruptedException {
         signalOfAStoppedThread(false);
     }
 
     @JmcCheck
     @JmcCheckConfiguration(strategy = "random", numIterations = 500, seed = 1)
-    @JmcExpectAssertionFailure
     public void signalAllOfAStoppedThreadRandom() throws InterruptedException {
         signalOfAStoppedThread(true);
     }
 
     @JmcCheck
     @JmcCheckConfiguration(strategy = "pct", numIterations = 500, seed = 1)
-    @JmcExpectAssertionFailure
     public void signalOfAStoppedThreadPct() throws InterruptedException {
         signalOfAStoppedThread(false);
     }

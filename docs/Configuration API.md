@@ -54,6 +54,6 @@ run if a superclass replaces it by a method that is no test; a warning in the lo
 or timeout must be set".
 
 Other annotations: `@JmcExpectExecutions(n)` (the expected number of completed, non-blocked executions),
-`@JmcExpectAssertionFailure`, `@JmcReplay` (replay the saved failing schedule), `@JmcIgnoreInstrumentation` (on a
-class: do not instrument it), `@JmcTrustStrategy` (trust's own options) and `@JmcMeasureGraphCoverage` (applied only
+`@JmcExpectAssertionFailure`, `@JmcReplay` (replay the saved failing schedule under `trust`, or
+run the check again with its seed under `random` and the like), `@JmcIgnoreInstrumentation` (on a class: do not instrument it), `@JmcTrustStrategy` (trust's own options) and `@JmcMeasureGraphCoverage` (applied only
 together with `@JmcTrustStrategy`).

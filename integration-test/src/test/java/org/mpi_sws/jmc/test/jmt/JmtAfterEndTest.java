@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.annotations.JmcIgnoreInstrumentation;
@@ -74,6 +75,32 @@ public class JmtAfterEndTest {
         assertTrue(
                 mentions(thrown, "cannot tell the initial value of the static field"),
                 String.valueOf(thrown));
+    }
+
+    private static final AtomicBoolean BEGUN = new AtomicBoolean();
+
+    static boolean isFirstRunOfTheInitializer() {
+        return !BEGUN.getAndSet(true);
+    }
+
+    /**
+     * If a static initializer that begins after the end of the run writes the field, the check is refused too, and
+     * names the class of the initializer.
+     */
+    @Test
+    public void staticWriteOfALateInitializerIsKnownToTheNextRun() throws Exception {
+        JmcCheckerException thrown =
+                checkFails("jmt-blocked", 10000, JmtAfterEndProgram::staticWriteOfALateInitializer);
+        assertTrue(
+                mentions(
+                        thrown,
+                        "not supported: the static initializer of class "
+                                + JmtAfterEndProgram.WritesOnce.class.getName()
+                                + ", which only clean-up code of a stopped thread has used, has written a static"
+                                + " field of class "
+                                + JmtAfterEndProgram.class.getName()),
+                String.valueOf(thrown));
+        assertFalse(mentions(thrown, "from the static field"), String.valueOf(thrown));
     }
 
     /**

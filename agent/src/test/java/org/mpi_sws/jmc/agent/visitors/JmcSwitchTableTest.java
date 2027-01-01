@@ -366,7 +366,7 @@ class JmcSwitchTableTest {
                         self,
                         order + "begin(Ljava/lang/Class;)V",
                         events + "startStaticInitEventWithoutYield()V");
-        List<String> atReturn = List.of(endEvent, self, order + "end(Ljava/lang/Class;)V");
+        List<String> atReturn = List.of(endEvent, self, order + "endForGood(Ljava/lang/Class;)V");
         List<String> last =
                 List.of(
                         "dup",

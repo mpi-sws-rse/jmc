@@ -1,5 +1,6 @@
 package org.mpi_sws.jmc.test.statics;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -343,28 +344,25 @@ public class FailedInitialiserTest {
                         "random",
                         List.of(),
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
-        assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedByEarlierCheck::use);
+        // The initialiser that the thread has begun runs to its end: the class can be used.
+        assertDoesNotThrow(FailedInitialiserPrograms.UsedByEarlierCheck::use);
     }
 
     /**
      * The thread that execution 1 leaves behind ends while the check waits for it before execution
-     * 2. In its clean-up it is the first to use a class; JMC ends it at the first event of the
-     * initialiser, and the class is unusable in the JVM. Execution 2 uses it and gets an error that
-     * the program does not have in Java; the check reports the refusal, which came first.
-     *
-     * <p>That the class stays unusable after the check is not intended: a later check cannot use it.
+     * 2. In its clean-up it is the first to use a class. The initialiser runs to its end, and the
+     * later executions use the class.
      */
     @Test
-    void initialiserDuringTheWaitForTheThread() {
+    void initialiserDuringTheWaitForTheThread() throws JmcCheckerException {
         FailedInitialiserPrograms.LeftBehind behind =
                 new FailedInitialiserPrograms.LeftBehind(
                         FailedInitialiserPrograms.UsedDuringTheWait::use);
         assertEquals(
-                checkCannotGoOnAfterAStop(FailedInitialiserPrograms.UsedDuringTheWait.class),
-                refusalIn(
-                        2,
+                List.of(0, 1, 1, 1, 1),
+                observe(
                         "random",
-                        List.of(0),
+                        5,
                         () -> {
                             if (behind.isNew()) {
                                 behind.finishWhenWaitedFor();
@@ -375,15 +373,10 @@ public class FailedInitialiserTest {
                             }
                             return ended;
                         }));
-        assertThrows(NoClassDefFoundError.class, FailedInitialiserPrograms.UsedDuringTheWait::use);
+        assertDoesNotThrow(FailedInitialiserPrograms.UsedDuringTheWait::use);
     }
 
-    /**
-     * As the test before, but the thread is one of an earlier check, and the next one waits for it.
-     * That check does not use the class, and nothing is refused.
-     *
-     * <p>That the class stays unusable after the checks is not intended: a later check cannot use it.
-     */
+    /** As the test before, but the thread is one of an earlier check, and the next one waits for it. */
     @Test
     void initialiserDuringTheWaitForAThreadOfAnEarlierCheck() throws JmcCheckerException {
         FailedInitialiserPrograms.LeftBehind behind =
@@ -402,8 +395,7 @@ public class FailedInitialiserTest {
                         "random",
                         3,
                         () -> FailedInitialiserPrograms.leavesAThreadBehind(behind)));
-        assertThrows(
-                NoClassDefFoundError.class, FailedInitialiserPrograms.UsedDuringTheWaitOfACheck::use);
+        assertDoesNotThrow(FailedInitialiserPrograms.UsedDuringTheWaitOfACheck::use);
     }
 
     /**

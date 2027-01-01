@@ -1,7 +1,6 @@
 package org.mpi_sws.jmc.strategies.mp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -24,9 +23,9 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Clean-up code of a task that the strategy stopped, under {@code mp-random} and {@code mp-state}.
+ * Clean-up code of a task that the strategy stopped, under {@code mp-random}, {@code mp-state} and {@code must}.
  *
- * <p>Both strategies stop a task that waits (at a receive nothing answers, at a failed {@code MpProcess.assume}, at
+ * <p>These strategies stop a task that waits (at a receive nothing answers, at a failed {@code MpProcess.assume}, at
  * the await of such a task) only when no task can run any more. In the program that task waits for ever, and in Java
  * its {@code finally} blocks and handlers never run. They run here only because the task is stopped by an exception
  * so that the iteration can end. What they do is therefore no part of any execution: a call of the message-passing
@@ -34,14 +33,14 @@ import java.util.concurrent.TimeUnit;
  * not exactly as it does without the clean-up code. This is loud in neither direction on purpose: a refusal would
  * fail a correct program for code that Java never runs.
  *
- * <p>A task that ends itself by {@code JmcAssume.assume(false)} is another case: it ends at once, while other tasks
- * run, and Java does run its {@code finally} blocks. What they send is part of the execution.
+ * <p>{@code JmcAssume.assume(false)} stops a process as {@code MpProcess.assume(false)} does. {@code mp-state} does not
+ * accept it.
  */
 class CleanupOfAStoppedTaskTest {
 
     private static final CommunicationModel P2P = CommunicationModel.P2P;
     private static final CommunicationModel ASYN = CommunicationModel.ASYN;
-    private static final List<String> STRATEGIES = List.of("mp-random", "mp-state");
+    private static final List<String> STRATEGIES = List.of("mp-random", "mp-state", "must");
     private static final List<String> CALLS = List.of("send", "choice", "receive", "try-receive", "spawn");
 
     /** How often a call made by clean-up code returned to it, in the check under way. */
@@ -101,6 +100,8 @@ class CleanupOfAStoppedTaskTest {
         try {
             if (wait.equals("assume")) {
                 MpProcess.assume(false);
+            } else if (wait.equals("plain assume")) {
+                JmcAssume.assume(false);
             } else {
                 Channel.recv(P2P);
             }
@@ -118,7 +119,10 @@ class CleanupOfAStoppedTaskTest {
     @SuppressWarnings("checkstyle:MethodName")
     void callInTheCleanupOfAStoppedProcess_hasNoEffect() {
         for (String strategy : STRATEGIES) {
-            for (String wait : List.of("receive", "assume")) {
+            for (String wait : List.of("receive", "assume", "plain assume")) {
+                if (wait.equals("plain assume") && strategy.equals("mp-state")) {
+                    continue;
+                }
                 for (String call : CALLS) {
                     noEffect(strategy + " " + wait + ", main receives, " + call, check(strategy, () -> {
                         MpProcess.spawn("p", () -> stoppedThen(wait, call));
@@ -230,19 +234,21 @@ class CleanupOfAStoppedTaskTest {
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     @SuppressWarnings("checkstyle:MethodName")
     void stoppedMainThatReturns_isNotAskedForItsProcesses() {
-        Outcome o = check("mp-random", () -> {
-            MpProcess.spawn("q", () -> Channel.recv(P2P));
-            MpProcess.Handle p = MpProcess.spawn("p", () -> {
-                try {
-                    Channel.recv(P2P);
-                } catch (RuntimeException e) {
-                    // Swallowed: the body returns normally.
-                }
+        for (String strategy : List.of("mp-random", "must")) {
+            Outcome o = check(strategy, () -> {
+                MpProcess.spawn("q", () -> Channel.recv(P2P));
+                MpProcess.Handle p = MpProcess.spawn("p", () -> {
+                    try {
+                        Channel.recv(P2P);
+                    } catch (RuntimeException e) {
+                        // Swallowed: the body returns normally.
+                    }
+                });
+                p.await();
             });
-            p.await();
-        });
-        System.out.println("CLEAN main returns: " + o.failure());
-        noEffect("mp-random", o, true);
+            System.out.println("CLEAN main returns: " + o.failure());
+            noEffect(strategy, o, true);
+        }
     }
 
     /**
@@ -338,14 +344,15 @@ class CleanupOfAStoppedTaskTest {
 
     /**
      * What a task did before its failed assumption counts: it sends main a message, then fails the assumption, and
-     * main fails on the message. The failure is found. With {@code JmcAssume} under {@code mp-random} only: {@code
-     * mp-state} does not accept that call.
+     * main fails on the message. The failure is found. Not with {@code JmcAssume} under {@code mp-state}, which does
+     * not accept that call.
      */
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     @SuppressWarnings("checkstyle:MethodName")
     void sendBeforeTheFailedAssumption_stillCounts() {
-        for (String row : List.of("mp-random MpProcess", "mp-state MpProcess", "mp-random JmcAssume")) {
+        for (String row : List.of("mp-random MpProcess", "mp-state MpProcess", "must MpProcess", "mp-random JmcAssume",
+                "must JmcAssume")) {
             boolean plain = row.endsWith("JmcAssume");
             Outcome o = check(row.substring(0, row.indexOf(' ')), () -> {
                 Tid main = MpProcess.self();
@@ -364,35 +371,5 @@ class CleanupOfAStoppedTaskTest {
             assertTrue(o.failure().contains("bug that needs the message sent before the assumption"),
                     row + ": " + o.failure());
         }
-    }
-
-    /**
-     * Records the behaviour of today, not the rule. A process ends itself by {@code JmcAssume.assume(false)} while
-     * main can still run; its {@code finally} block sends main the message main waits for, and main then fails.
-     * Today, under {@code mp-random}, the call keeps its effect and the failure is reported. By the rule a failed
-     * assumption stops the task for good and its clean-up code counts for nothing, as after {@code
-     * MpProcess.assume(false)}; when the plain assumption follows the rule (planned for 11 January 2027), this row
-     * turns round: no failure, every execution blocked.
-     */
-    @Test
-    @Timeout(value = 300, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-    @SuppressWarnings("checkstyle:MethodName")
-    void cleanupAfterAnAssumptionOfTheTaskItself_keepsItsEffect() {
-        Outcome o = check("mp-random", () -> {
-            Tid main = MpProcess.self();
-            MpProcess.spawn("p", () -> {
-                try {
-                    JmcAssume.assume(false);
-                } finally {
-                    call("send", main);
-                }
-            });
-            Channel.recv(ASYN);
-            throw new AssertionError("bug that needs the message of the clean-up code");
-        });
-        System.out.println("CLEAN own assumption: returned " + RETURNED[0] + " " + o.failure());
-        assertTrue(o.thrown() != null || o.report().getErrorMessage() != null, "the check must fail");
-        assertNotNull(o.failure());
-        assertTrue(o.failure().contains("bug that needs the message of the clean-up code"), o.failure());
     }
 }

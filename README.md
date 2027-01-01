@@ -391,7 +391,7 @@ public void testCounter() {
 
 ### Replay
 
-When JMC finds a bug, it saves the failing schedule in the report directory (`build/test-results/jmc-report/` by default) as `replay_trace.json`. Only `trust` replays this schedule. Under `random`, `pct`, `fair-pct` and `mp-random` a replay runs the first iteration of the configured seed, which need not be the failing one. To replay a schedule, add `@JmcReplay` to the test, keeping its configuration:
+When JMC finds a bug, it saves the failing schedule in the report directory (`build/test-results/jmc-report/` by default) as `replay_trace.json`. Only `trust` replays this schedule. Under `random`, `pct`, `fair-pct` and `mp-random` a replay runs the whole check again, so the configuration must name the seed of the failed check, which JMC logs as `Using seed`. The replay fails if any task fails. To replay a schedule, add `@JmcReplay` to the test, keeping its configuration:
 
 ```java
 @JmcCheck
@@ -402,7 +402,7 @@ void testCounter() {
 }
 ```
 
-A stored seed or schedule belongs to the version of JMC that made it. With this version, an earlier one may not repeat the same execution. Two common kinds of programs are concerned: those with a class whose constructor can give its object to other code (a call of a method is enough) before it writes a final field, because accesses to that field are now steps; and those compiled with `javac` that `switch` over an enum, also in one thread only, because the table for the `switch` no longer has steps. Other programs can differ too. JMC does not notice this: `trust` applies a stored schedule to whatever steps the program now has, so a replay can run another execution, end without the failure, or not end. The same holds after any change of the program. Until JMC reports a schedule that no longer fits, do not trust a replay that ends as completed after a change of the program or of JMC: it does not show that the bug is gone. Even without a change, a green `@JmcReplay` test does not show that the bug is gone: it is green too if a thread other than main fails in the replay (the failure is then only in the log), and under `random`, `pct`, `fair-pct` and `mp-random` if the failure was not found in the first iteration, or if the test sets no `seed`, because each run then draws a new one. Run the full check again, and store the new seed or schedule if it fails.
+A stored seed or schedule belongs to the version of JMC that made it. With this version, an earlier one may not repeat the same execution. Two common kinds of programs are concerned: those with a class whose constructor can give its object to other code (a call of a method is enough) before it writes a final field, because accesses to that field are now steps; and those compiled with `javac` that `switch` over an enum, also in one thread only, because the table for the `switch` no longer has steps. Other programs can differ too. JMC does not notice this: `trust` applies a stored schedule to whatever steps the program now has, so a replay can run another execution, end without the failure, or not end. The same holds after any change of the program. Until JMC reports a schedule that no longer fits, do not trust a replay that ends as completed after a change of the program or of JMC: it does not show that the bug is gone. Even without a change, a green `@JmcReplay` test does not always show that the bug is gone: a failure that depends on something JMC does not choose, such as the numbers of `new Random()` or the clock, may not come again, and under `random`, `pct`, `fair-pct` and `mp-random` the check must run as many executions as the failed one did. Run the full check again, and store the new seed or schedule if it fails.
 
 Message-passing executions are replayed from their witness graphs with the launcher's `replay` command ([docs/conformance.md](docs/conformance.md#graph-stores-and-replay)).
 
@@ -626,11 +626,11 @@ With every setting a check ends with "not supported" if the program uses
 - `Await.result` or `Await.ready` on a future that is not completed yet. With `scalaLibrary = true`, `Await` on a completed future works, and with a time limit of zero or less it throws `TimeoutException` as usual;
 - `SyncVar.get` or `take` with a time limit above zero, if the variable is empty;
 - `remove` or `poll` of a `scala.ref.ReferenceQueue`, or `clear` or `enqueue` of a reference of `scala.ref`;
+- `TrieMap`: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
 - `scala.sys.process`: the start of a process, which always makes a thread too, and a wait for a process or its threads that were made before the check. `exitValue()` is refused also if the process has ended. A process made of several, such as a pipe, that still runs when a check starts can end that check with "not supported", because its own threads wait too.
 
 With `scalaLibrary = true` a check also ends with "not supported" if the program uses
 
-- `TrieMap`, which uses atomic field updaters. It cannot be used by leaving it out with `excludedPackages`: it is then refused by name;
 - the deserialization of a Scala function, because the library makes it with a method handle that JMC does not know;
 - under `trust`, `write` of a `scala.concurrent.Channel` while several threads wait in its `read`, because `trust` refuses `notify()` when several threads wait.
 
@@ -641,7 +641,6 @@ With `scalaLibrary = true`, JMC assumes that `format` and `formatLocal` of a str
 If the library is not instrumented, as by default, a check also refuses
 
 - every `Await.result` and `Await.ready`, and `ready` and `result` called on a future without `Await`, all of them also on a completed future, and also if `excludedPackages` leaves out only `scala.concurrent.impl`;
-- `TrieMap`, also if `excludedPackages` leaves out only one of the classes `INodeBase`, `INode` and `MainNode` of its package: making one, and for a map or an iterator made before the check, every operation that reads or changes the content;
 - the methods that wait: `SyncVar.get`, `take` and `put`, `Channel.read`, `SyncChannel.read` and `write`.
 
 If the library is not instrumented, as by default, a check does not see, and does not report,
@@ -651,7 +650,7 @@ If the library is not instrumented, as by default, a check does not see, and doe
 
 If `excludedPackages` leaves out only a part of the library, this holds for that part, and threads and waits in it can stay unseen. Where an instrumented class makes an object of a class that is left out and extends `Thread` or a class of `java.util.concurrent` with shared state, or calls its methods, a check ends with "not supported". For example, if `scala.concurrent.impl` is left out, every `Promise` that the program makes is refused, and so are `Future.successful` and `Future.failed`.
 
-With the agent option `jmcManagedStatics=on`, a part of the library that is not instrumented must not use a static field of a part that is. If such a class is loaded, every check in that JVM ends with "not supported" and "which is outside the instrumented packages". This happens in every program that uses a Scala collection if `scala.collection.mutable.` is instrumented alone, since `IterableOnceOps`, an interface of all collections, uses its objects. It can also happen with a part that `excludedPackages` leaves out. It does not happen if the whole library is left out, and the few classes that JMC always leaves out are exempt.
+With the agent option `jmcManagedStatics=on`, a part of the library that is not instrumented must not use a static field of a part that is. Nor may it extend a class of the instrumented part that has a static initialiser or a static field that is no constant. If such a class is loaded, every check in that JVM ends with "not supported" and "which is outside the instrumented packages". This happens in every program that uses a Scala collection if `scala.collection.mutable.` is instrumented alone, since `IterableOnceOps`, an interface of all collections, uses its objects. It can also happen with a part that `excludedPackages` leaves out. It does not happen if the whole library is left out, and the few classes that JMC always leaves out are exempt.
 
 A shutdown hook (`scala.sys.addShutdownHook`, `scala.sys.ShutdownHookThread`) is not refused with any setting: its thread runs when the JVM ends, outside every check, as with Java's `Runtime.addShutdownHook`. But if the library is not instrumented, as by default, a check refuses the calls of the program on the `ShutdownHookThread` itself, such as `remove()`.
 
@@ -662,6 +661,10 @@ The refusals are written for Scala 2.13; Scala 2.11 and 2.12 build these classes
 #### Example: a race in Apache Spark
 
 The module `spark-test` checks the class `BlockInfoManager` of Apache Spark 4.3.0. JMC finds that a task can get a lock on a block that another task has just removed. The same tests pass with a repaired copy of the class. Start them with `./gradlew --continue :spark-test:testLockRace`, which downloads Spark's jars. `build` and `test` do not download them.
+
+#### Example: classes of published libraries
+
+The module `library-test` has small programs on unmodified classes of Logback, Failsafe, Metrics, Commons Pool and log4j 1.2. JMC finds the known errors of four of these libraries; for the other programs the tests check the number of executions and their outcomes. It also has small programs on threads, locks and atomics, and the tests compare what JMC sees with the results that Java allows. Start them with `./gradlew :library-test:testLibraries`, which downloads the libraries' jars. `build` and `test` do not download them.
 
 ## Documentation
 

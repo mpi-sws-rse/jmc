@@ -72,11 +72,20 @@ test in whichever thread it occurs. So does an exception of the strategy itself 
 the program catches it: the strategy has lost an event, so the rest of the exploration cannot be trusted. An `Error`
 thrown there counts as one of the program, so it does not fail the test if the program catches it. An assumption that
 does not hold (`JmcAssume`) is no failure. The rule: a failed assumption stops the task there for good, and its clean-up
-counts for nothing. What the task did before, and what the other threads do, counts. This version does not keep the rule
-in full: the `finally` blocks of the stopped thread run, it leaves its `synchronized` blocks, and the other threads see
-what this writes and that it releases a lock. So a check can report a failure that exists only because of this clean-up;
-no failure is missed. The processes of the message-passing API have
-[their own rules](must-api.md#failures-finally-assertions).
+counts for nothing. What the task did before, and what the other threads do, counts. The task keeps its locks and
+monitors, and a thread that joins it waits for ever; such an execution counts as blocked. Its `finally` blocks run only
+when the execution is over, and nothing in them is a failure, with one exception: if the memory or the stack of the JVM
+runs out there, the test fails, because JMC itself may have been cut short. A loop there that catches every `Throwable`
+can keep the check from ending. If another thread waits for the stopped task in a way that Java can end, by
+`awaitTermination` with a time limit, or after `shutdownNow` or `Future.cancel`, the test ends with "not supported": JMC
+has no execution in which that wait ends. A static field that such a block writes and no static initialiser sets keeps
+the value for the next execution, as after any other write. If such a block is the first code of all that uses a class,
+the static initialiser of the class runs to its end. If it starts a thread, waits, uses the message-passing API or
+throws an exception there, the test ends with "not supported"; if that happened after its last execution, a later test
+in the same JVM that uses the class fails with `NoClassDefFoundError`. Under `trust` such a first use can end the test with
+"it did not repeat an execution"; the class can be used all the same, and the next run of the test in the JVM does not
+say so. The estimation strategies do not follow the rule; there the other threads see the clean-up.
+The processes of the message-passing API have [their own rules](must-api.md#failures-finally-assertions).
 
 ## Time limits
 
@@ -125,10 +134,9 @@ the execution ends when none can go on.
   other threads have ended. Let the program end such threads, or join them.
 - Threads or pool tasks that wait for each other at a join or `get()` after the end of main are not reported: the
   execution counts as completed. While main itself waits, such a deadlock without a lock hangs the check.
-- When an execution ends, JMC stops the threads that still wait, the one created last first. A check can hang then,
-  without a result, if the clean-up code (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for
-  a thread or a pool's task that was created before it and has not ended. This holds for `jmt` too. Let clean-up code
-  wait for no thread or task that can wait for ever.
+- When an execution ends, JMC stops the threads that still wait, the one created last first. If the clean-up code
+  (`finally`, `catch`) of such a thread waits, by `join()` or `Future.get()`, for a thread or a pool's task that has not
+  ended, JMC stops it again there.
 
 The strategies `random`, `pct` and `fair-pct` end an execution with main. What the other threads would do after
 that, a failure included, is not seen: let main join its threads. Such a thread still runs its `finally` blocks when it is
@@ -164,11 +172,10 @@ of the same name. The report of a check names two limits (`getLimits()`, and a w
 As in the JDK, `toString()` of a thread leaves out the thread group once the thread has ended. If the thread is not
 joined before, the text can differ when an execution is repeated, and the report does not say so.
 
-In main, in a thread of a pool and in a process of the message-passing API, each call of `Thread.currentThread()` in
-instrumented code returns a new object, with another `hashCode()` and `getId()`. A program that compares these objects
-or ids, for example in a lock of its own that remembers its owner, or that uses them as keys of a map, can be reported
-wrongly, hang, or pass although it fails. Threads that instrumented code creates and starts itself are not affected,
-nor is `ReentrantLock`.
+`Thread.currentThread()` in instrumented code gives a task the same object during its whole life, also in main, in a
+thread of a pool and in a process of the message-passing API. Code that is not instrumented, and the code of an enum,
+gets the JVM's own thread instead, which can be another object with another `getId()`. A program that compares the two
+can be reported wrongly, or pass although it fails.
 
 ## Collections
 
@@ -243,11 +250,14 @@ What a library does with threads of its own is described under "Threads that JMC
 
 ## What a result assumes
 
-Two uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
+Four uses of the JDK make the result itself weaker, so the result states them. If the program uses one of them and the
 check finds no failure, the log says "completed, assuming ..." with the assumption, and
 `JmcModelCheckerReport.getAssumption()` returns it; a JUnit test still passes:
 
 - numbers from `ThreadLocalRandom`: each thread or pool task gets one fixed sequence;
+- `UUID.randomUUID()` under a strategy that repeats executions: the values of random UUIDs do not matter;
+- under such a strategy, random numbers without a seed in a static initializer that code before the check has run, also
+  if the program does not use the class: it does not use the numbers;
 - under `jmt`, lookups and `putIfAbsent` of a `ConcurrentHashMap` after the program has made a thread: each call is one
   action in the order Java gives the volatile accesses and the locks.
 
@@ -515,7 +525,7 @@ not repeat an execution" and names the first difference. This says nothing about
 - a static field that keeps its value from an earlier execution, for example a cache or a counter;
 - a static initialiser: the execution that uses a class first in the JVM runs it at that point, later ones at their
   start. The table that `javac` adds for a `switch` over an enum is not such a class: JMC leaves it filled once;
-- the clock, and random numbers other than those of `JmcRandom` and `ThreadLocalRandom`.
+- the clock, and random numbers that a library draws.
 
 The second cause concerns correct programs too: one is refused if it uses a class with a static initialiser for the
 first time after another recorded step, such as a write of a field that threads can share, making a lock, or the use of
@@ -547,16 +557,28 @@ There are two remedies:
   not instrumented, keep their values from one execution to the next; a check that uses one of an enum that can change
   ends with "not supported" (see the paragraph on enums). A check also ends with "not supported" once a class outside
   the instrumented packages has been loaded that reads or writes a static field of a class inside them: that access
-  would not initialise the class. The message names the class; have it instrumented too. The JVM does not show the
+  would not initialise the class. The message names the class; have it instrumented too. The same holds once a class
+  outside the instrumented packages has been loaded that extends a class inside them with a static initialiser or a
+  static field that is no constant, whether or not the program uses it: its code could run before that superclass is
+  initialised, or without initialising it. A superclass inside the packages whose class file cannot be read counts.
+  This also ends checks of correct programs, mainly of three kinds, because the agent cannot tell them from the wrong
+  ones. With `com.example.Base` instrumented and holding a static counter, and `lib.Plugin extends Base` not
+  instrumented: a program that only loads `lib.Plugin`, for example by `Plugin.class.getName()`, and never uses it; a
+  program in which instrumented code always makes the first use, `new Plugin()` in your own class; and a program in
+  which the library itself runs `new Plugin()` where `Plugin` has no static state and its constructor does nothing
+  before it calls `super()`. In all three, have `lib.Plugin` instrumented too. The JVM does not show the
   agent a class that is loaded while another class is being loaded. Such a class ends the check as well if it is
   inside the instrumented packages, or if it is outside them and a class loader of the program defines it or it has no
   class file; the message says so, and loading the class before the check starts avoids it, unless the program makes a
-  new class loader in every execution. One on the class path is read then and refused only for such an access; classes
-  that Java generates for reflection, proxies and lambdas are left out. Not noticed: an access by reflection, a method
-  handle or a `VarHandle` from a class outside the packages; an access to a static field of a class inside them that has
-  a finalizer or is marked `@JmcIgnoreInstrumentation`; an access from a class of the packages `org.apache.logging.log4j` or `org.objectweb.asm`
-  that the agent was not shown; and, if no packages are named, a class inside the default scope that was loaded
-  without being shown to the agent.
+  new class loader in every execution. One on the class path is read then and refused only for such an access or such a superclass; classes
+  that Java generates for reflection, proxies and lambdas are left out. Not noticed, and then the value can be
+  wrong without a message: a use by reflection, by a method or variable handle or by `Class.forName` from a class
+  outside the packages; `new Base(argument)` in a class outside the packages, where the argument reads what the
+  initialiser of `Base` writes; a read or write, from outside the packages, of a static field of a class inside them
+  that has a finalizer or is marked `@JmcIgnoreInstrumentation` and extends a class whose initialiser JMC runs; a
+  hidden class that extends a class inside them; an access from a class of the packages `org.apache.logging.log4j` or
+  `org.objectweb.asm` that the agent was not shown; and, if no packages are named, a class inside the default scope
+  that was loaded without being shown to the agent.
 
 Avoid two classes of one name from different class loaders in one JVM, for example a test that loads the program with
 a loader of its own while another copy is on the class path. Without `jmcManagedStatics=on`, JMC gives the static
@@ -607,7 +629,9 @@ Two more uses of static initialisers end a check with "not supported":
   as `Duration LIMIT = Duration.ofSeconds(2)`: the JVM sets such a field once and JMC cannot set it again in every
   execution. Declare the field in a class.
 - without the option, the static initialiser of an instrumented class that ends with an exception, or that JMC ends
-  with its thread. The JVM never runs it again, so the check is refused from its next execution on, and so is a later
+  with its thread. JMC does so if the thread was already in the initialiser when its execution ended, or if the
+  initialiser began later and does what JMC cannot let it do without an execution, such as starting a thread.
+  The JVM never runs it again, so the check is refused from its next execution on, and so is a later
   check in the same JVM that uses a static field of a class of which the initialiser had written a field or read one
   that holds an object other than a `String` or a boxed value. A use of the failed class itself still ends with the
   `NoClassDefFoundError` of the JVM in two cases: in the execution in which another thread made the initialiser
@@ -669,15 +693,47 @@ on `random`. They try some values, not all. A seed given to `JmcRandom` is ignor
 stored with an earlier version of JMC can lead to a different execution with this one; for which kinds of programs, see
 "Replay" in the README. The strategies `trust`, `must`, `jmt`
 and `mp-state`, and those built on them, do not give any numbers: the check ends with an error that names the event
-`REACTIVE_EVENT_RANDOM_VALUE`. Under `trust` and `must` this includes a thread that asks in a `finally` block after a
-`JmcAssume` that does not hold, because other threads can see the number. Under `must`, use `Nondet`: every choice is
-explored.
+`REACTIVE_EVENT_RANDOM_VALUE`. Under `must`, use `Nondet`: every choice is explored.
 
 `ThreadLocalRandom` gives each task the same numbers in every execution, and the report of the check says that behaviour
 that needs other numbers is not covered. In an enum, in a class with a finalizer and in a library it is Java's own.
 
-**Not noticed:** random numbers of Java itself, such as `java.util.Random` and `Math.random()`. No strategy chooses or
-records them. A check tries the values that happen to come, and it can say "completed" although another value fails.
+Random numbers of Java itself are chosen by no strategy:
+
+- With a fixed seed, as in `new Random(5)`, the numbers are the same in every execution, if each execution makes the
+  generator. The check covers these numbers only.
+- Without one, as with `new Random()`, `Math.random()`, `Collections.shuffle(list)`, `new SplittableRandom()` or any
+  `SecureRandom`, they differ in each execution. `trust`, `must`, `jmt` and `mp-state`, and those built on them, repeat
+  executions and end the check with "not supported" and the name of the call, also if `setSeed` follows. Under the other
+  strategies a check tries the numbers that happen to come, and a failure that depends on them may not come again.
+  If an earlier test in the JVM has used a class whose static initializer makes the call, JMC runs that initializer
+  again in each execution, whether the program uses the class or not. A check that JMC sees using it, or a class whose
+  static fields the initializer writes or takes objects from, ends as above; any other result states the assumption that
+  the program does not use what the initializer has made.
+- `UUID.randomUUID()` is allowed. Under the strategies that repeat executions the result states the assumption that the
+  values of random UUIDs do not matter (see "What a result assumes").
+
+**Not noticed:** random numbers that a library draws from a generator of its own, such as Kotlin's `Random`; a seed that
+differs in each execution, such as `new Random(System.nanoTime())`; `System.identityHashCode` and the hash code of an object
+whose class does not define one; and a generator that lives on from one execution to the next, for example in an enum.
+
+## Objects of the JDK that threads share
+
+A call to a JDK object that JMC does not replace is no event, for example `add` of an `ArrayList`, `put` of a
+`HashMap` or a `Hashtable`, `append` of a `StringBuffer`, `nextInt` of a `Random`, or `System.setProperty`. JMC does not
+know that two such calls of different threads depend on each other:
+
+- `trust`, the estimators built on it and `jmt` can miss executions. If two threads call `add` on one `ArrayList`, `trust` and
+  `jmt` explore one order of the two calls and say "completed". `trust` explores both orders if the threads hold a common
+  lock or `synchronized` around the calls. `must` and `mp-state` see no such call either; see "Memory" in
+  [must-api.md](must-api.md).
+- `random`, `pct` and `fair-pct` see the orders that come from their switches between threads at other events. Inside such a
+  call they switch only if it runs code of the program, such as an `equals`. So no strategy finds an error that needs two
+  threads inside such calls at the same time, such as an element that is lost when two threads call `add` on one
+  `ArrayList`; the check passes, without a note. If the object has a monitor of its own, as a
+  `Hashtable` has, the check can hang then.
+
+So protect such an object with a lock that JMC models, or use a class that it replaces.
 
 ## Instrumented code outside a check
 
@@ -775,40 +831,31 @@ inside an initialiser that the JVM runs once, so the JVM takes that enum or clas
 JVM that uses it ends with the `NoClassDefFoundError` of the JVM, which names the refusal as its cause, and not with
 "not supported".
 
-Two cases give a wrong value with `jmcManagedStatics=on` only. In the first, code that JMC does not instrument is the
-first to use an instrumented class, for example through a static method of a subclass that is not instrumented, or in an
-argument that the constructor of such a subclass computes for `super(...)`. The initialiser then runs at the next step of
-the program that JMC sees, and code that reads the fields before that gets the value from before the initialiser. Seen
-under `random`, `pct`, `fair-pct` and `trust`; `trust` refuses some of these programs. Instrument such subclasses too.
-Without the option, `random`, `pct` and `fair-pct` gave Java's values for programs of this kind with two threads. `trust`
-gave no wrong value, but most of its checks did not end, or ended as no result about the program.
+With `jmcManagedStatics=on`, code that JMC does not instrument can be the first to use an instrumented class in an
+execution. The initialiser then runs at the next step of the program that JMC sees, or not at all, and code that reads
+the fields before that gets the value from before the initialiser.
 
-In the second case, the subclass that is not instrumented also has a static initialiser of its own; a static field
-with a computed value is enough. The initialiser of the instrumented superclass can then be missing in the whole
-check, and what it writes too. Each of these is enough:
+Where that code belongs to a subclass that is not instrumented, the check ends with "not supported" once the subclass
+is loaded, and the message names the subclass and the class it extends. This holds for a static method of the subclass,
+for an argument that its constructor computes for `super(...)`, and for a subclass with a static initialiser of its own;
+it also ends checks of programs that use the subclass correctly, see the paragraph on the option above. Instrument such
+subclasses too. With the option, programs of this kind then got Java's values where the library calls a static method of
+the subclass or creates an object, and for a method reference to a static method of the subclass; `trust` refused the
+program with two threads that are the first to use the subclass. If a library class reads a static field of the
+subclass, the check ends with "not supported"; the message names the library class and asks to instrument it as well.
+Do not use the option for a program with such a subclass that you cannot instrument. Without the option, `random`,
+`pct` and `fair-pct` gave Java's values for programs of this kind; with two threads that are the first to use the
+subclass, `trust` without the option gave no wrong value, but most of its checks did not end, or ended as no result
+about the program.
 
-- code that is not instrumented reads a static field of the subclass, calls a static method of it or creates an object;
-- a method reference in instrumented code names a static method of the subclass;
-- the subclass was used before the check, or in an earlier check of the same JVM.
-
-Seen in every check of small programs under `random`, `pct`, `fair-pct` and `trust`. Without `jmcManagedStatics=on`,
-`random`, `pct` and `fair-pct` gave Java's values for the same programs, and so did `trust` where main alone uses the
-subclass. With two threads that are the first to use it, `trust` without the option did not end, or ended as not completed.
-
-Instrument such subclasses too. With the option, programs of the same kind then got Java's values where the library calls
-a static method of the subclass or creates an object, and for the method reference; `trust` refused the program with two
-threads that are the first to use the subclass. If a library class reads a static field of the subclass, the check ends
-with "not supported"; the message names the library class and asks to instrument it as well. Do not use the option for a
-program with such a subclass that you cannot instrument.
-
-The first case also occurs without a subclass, if code that is not instrumented reads a static field of the class
-through `java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class with
-`Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and undoes
-it. Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's values.
-Calling a static method or a constructor by reflection, or a static method by a method handle, gave Java's values with
-the option. Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and a field
-read through a method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented code
-without the option.
+Without a subclass a wrong value remains, without a message, if code that is not instrumented reads a static field of
+the class through `java.lang.reflect.Field`, a method handle or a `VarHandle` before any other use, or loads the class
+with `Class.forName`. If such code writes the field through `Field` first, the initialiser runs after the write and
+undoes it. Seen in every check of small programs under the four strategies; `jmcManagedStatics=off` gave Java's
+values. Calling a static method or a constructor by reflection, or a static method by a method handle, gave Java's
+values with the option. Instrument the code that does so too: `Field` and `Class.forName` then gave Java's values, and
+a field read through a method handle or a `VarHandle` ends the check with "not supported", as it does in instrumented
+code without the option.
 
 Two more uses in code that is not instrumented give a wrong value with the option, without a subclass:
 
@@ -821,9 +868,9 @@ Two more uses in code that is not instrumented give a wrong value with the optio
 Seen in every check of small programs under the four strategies. Java's values came with `jmcManagedStatics=off`, and
 also with the option when the code that makes the use was instrumented too.
 
-JMC does not reliably notice any of these uses. With the option it prints one general warning at the start of every
-check and replay, whether the program has such a use or not. If you cannot instrument the code or the subclass, do not
-use the option for that program.
+JMC does not notice these uses without a subclass. With the option it prints one general warning at the start of every
+check and replay, whether the program has such a use or not. If you cannot instrument the code, do not use the option
+for that program.
 
 ## Visualizing the execution graphs
 

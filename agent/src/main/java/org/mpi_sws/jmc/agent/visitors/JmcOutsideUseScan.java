@@ -49,9 +49,14 @@ import org.objectweb.asm.Opcodes;
  * reading class or one of its parents, or is kept and finished when it is shown.
  *
  * <p>Not seen: an access by reflection, by a method or variable handle that is looked up at run
- * time, or by native code; a use in a hidden class, or in a class of JMC other than its tests
- * and example programs; a use in a class that the JVM loaded before the agent started, if its
- * loader does not give its class file; a use in a class of the packages {@code
+ * time, or by native code; the creation of an object of a class inside the packages whose
+ * constructor arguments read what the initializer of that class writes, since the initializer
+ * runs at the entry of the constructor, after the arguments; a use of a static field of a class
+ * inside the packages that the JVM initializes itself and that extends a class whose
+ * initializer the agent moves, which then does not run; a use in a hidden class, or in a
+ * class of JMC other than its tests and example programs; a use in a class that the JVM
+ * loaded before the agent started, if its loader does not give its class file; a use in a
+ * class of the packages {@code
  * org.apache.logging.log4j} and {@code org.objectweb.asm} (and the packages below them) that
  * the agent was not shown: the agent loads these libraries itself, before it starts and during
  * a transformation. Any other class outside the packages that the JVM loads while another class
@@ -67,6 +72,19 @@ import org.objectweb.asm.Opcodes;
  * the same loader then loads unseen counts as shown. A use through a class without a
  * readable class file is not seen either if that class is defined by a loader that is neither
  * the loader of the reading class nor one of its parents, or if it is never shown to the agent.
+ *
+ * <p>The scan makes a second decision on the same class file. A class outside the packages
+ * that extends a class inside them has no call that initializes that superclass: where code
+ * that is not instrumented makes the first use of the subclass in an execution, its code can
+ * run before the superclass is initialized, or without initializing it. Such a subclass is
+ * reported if a superclass inside the packages has a static initializer or a static field
+ * without a constant value and is not one that the JVM initializes itself; a superclass inside
+ * the packages whose class file cannot be read counts. The subclass is reported when it is
+ * scanned, whether or not the program uses it. Not seen: a hidden class that extends a class
+ * inside the packages; a subclass that is a class of the Java platform, of the test tools or
+ * of the agent; a subclass that the JVM loaded before the agent started, if its loader does
+ * not give its class file and no packages were named; a superclass for which the loader of
+ * the subclass gives another class file than the one the class is defined from.
  */
 public final class JmcOutsideUseScan {
 
@@ -83,6 +101,8 @@ public final class JmcOutsideUseScan {
         /** An interface; unless it is marked to be ignored, its fields are never set again. */
         boolean isInterface;
         boolean ignored;
+        /** Whether the class declares a static initializer. */
+        boolean hasInitializer;
         String superName;
         String[] interfaces = new String[0];
         /** Name and descriptor of each static field; the value says whether it counts. */
@@ -430,6 +450,7 @@ public final class JmcOutsideUseScan {
                 JmcRefusal.outsideClassUsesStatic(name, null);
             }
         }
+        checkSuperclasses(classFile, loader, name, inScope);
         String field;
         try {
             field = find(classFile, loader, inScope, name);
@@ -440,6 +461,68 @@ public final class JmcOutsideUseScan {
         }
         if (field != null) {
             record(name, field, loader);
+        }
+    }
+
+    /** How many superclasses of a class outside the packages are looked at. */
+    private static final int SUPERCLASS_DEPTH = 255;
+
+    /**
+     * Records a refusal for a class outside the packages that extends, directly or above other
+     * classes, a class inside the packages with static state: a static initializer or a static
+     * field without a constant value. A superclass inside the packages that the JVM
+     * initializes itself does not count, and the classes above it are looked at. One whose
+     * class file cannot be read counts, and so does a chain that is longer than the limit.
+     * The walk ends at a superclass outside the packages without a class file: that class is
+     * scanned when it is loaded. A class of the Java platform, of the test tools or of the
+     * agent is not looked at, nor an interface or an enum.
+     */
+    private static void checkSuperclasses(
+            byte[] classFile, ClassLoader loader, String className, Predicate<String> inScope) {
+        if (JmcMatcher.isNeverChanged(className)) {
+            return;
+        }
+        String above;
+        try {
+            ClassReader reader = new ClassReader(classFile);
+            if ((reader.getAccess() & (Opcodes.ACC_INTERFACE | Opcodes.ACC_ENUM)) != 0) {
+                return;
+            }
+            above = reader.getSuperName();
+        } catch (RuntimeException e) {
+            // A class file that cannot be read is reported by the scan for field uses.
+            return;
+        }
+        for (int depth = 0; above != null; depth++) {
+            String dotted = above.replace('/', '.');
+            if (JmcMatcher.isNeverChanged(dotted)) {
+                return;
+            }
+            boolean inside = inScope.test(dotted);
+            Info info = depth < SUPERCLASS_DEPTH ? info(above, loader) : UNREADABLE;
+            if (!info.readable) {
+                if (inside || depth >= SUPERCLASS_DEPTH) {
+                    JmcRefusal.outsideSubclassOfUnread(className, dotted);
+                    LOGGER.warn(
+                            "Class {} is outside the instrumented packages and extends class"
+                                    + " {}, whose class file could not be read",
+                            className,
+                            dotted);
+                }
+                return;
+            }
+            if (inside
+                    && !info.jvmInitialized
+                    && (info.hasInitializer || info.statics.containsValue(true))) {
+                JmcRefusal.outsideSubclassOfStatics(className, dotted);
+                LOGGER.warn(
+                        "Class {} is outside the instrumented packages and extends class {},"
+                                + " which has static state",
+                        className,
+                        dotted);
+                return;
+            }
+            above = info.superName;
         }
     }
 
@@ -762,6 +845,7 @@ public final class JmcOutsideUseScan {
                     String descriptor,
                     String signature,
                     String[] exceptions) {
+                info.hasInitializer |= name.equals("<clinit>");
                 info.jvmInitialized |=
                         name.equals("finalize")
                                 && descriptor.equals("()V")

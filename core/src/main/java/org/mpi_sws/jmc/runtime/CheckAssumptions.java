@@ -36,7 +36,7 @@ public final class CheckAssumptions {
         }
         synchronized (CheckAssumptions.class) {
             // Under the lock: the next check calls begin() after the generation has moved on.
-            if (!Generation.isLeftover()) {
+            if (!Generation.isOfAnEarlierOne()) {
                 NOTED.add(assumption);
             }
         }

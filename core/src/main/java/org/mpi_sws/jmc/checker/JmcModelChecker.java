@@ -14,9 +14,11 @@ import org.mpi_sws.jmc.runtime.JmcRuntime;
 import org.mpi_sws.jmc.runtime.JmcRuntimeConfiguration;
 import org.mpi_sws.jmc.runtime.JmcRuntimeEvent;
 import org.mpi_sws.jmc.runtime.RegionProfiler;
+import org.mpi_sws.jmc.runtime.StaticInitOrder;
 import org.mpi_sws.jmc.runtime.ThreadExit;
 import org.mpi_sws.jmc.solver.SolverUtil;
 import org.mpi_sws.jmc.strategies.ExecutionReportingStrategy;
+import org.mpi_sws.jmc.strategies.ReplayableSchedulingStrategy;
 import org.mpi_sws.jmc.strategies.SchedulingStrategy;
 import org.mpi_sws.jmc.strategies.estimation.EstimationStrategy;
 import org.mpi_sws.jmc.strategies.state.HeapWatch;
@@ -238,7 +240,7 @@ public class JmcModelChecker {
      * @param report the report of the replay
      * @return {@code true} if a task recorded a failure
      */
-    private static boolean reportFailureOfATask(JmcModelCheckerReport report) {
+    private static boolean reportFailureOfATask(JmcModelCheckerReport report, Throwable[] cause) {
         if (JmcRefusal.refused() != null) {
             // The refusal is what the replay reports; another failure can be its consequence.
             return false;
@@ -249,6 +251,7 @@ public class JmcModelChecker {
         }
         String message = failed.who() + " failed: " + failed.text();
         report.setErrorMessage(message);
+        cause[0] = failed.error();
         LOGGER.error(message);
         return true;
     }
@@ -628,6 +631,9 @@ public class JmcModelChecker {
                     // refusal after it. A thread of the program that is left over records none.
                     String left = JmcRefusal.refused() == null ? JmcRefusal.plainThreadLeft() : null;
                     JmcRefusal.throwIfRefused();
+                    if (left == null) {
+                        left = StaticInitOrder.failedLate();
+                    }
                     if (left != null) {
                         throw new JmcUnsupportedFeatureException(left);
                     }
@@ -734,7 +740,8 @@ public class JmcModelChecker {
      * the target, report the main {@code FINISH_EVENT}, reset). It catches {@link HaltTaskException},
      * {@link HaltExecutionException}, {@link AssertionError}, and {@link HaltCheckerException} to log
      * the outcome into a throwaway report, and always tears the runtime down. It returns nothing —
-     * replay is for observing the reproduced run. Used for methods annotated with {@code @JmcReplay}.
+     * replay is for observing the reproduced run. Methods annotated with {@code @JmcReplay} use {@link
+     * #replayOrFail}.
      *
      * <p>A failure that a task other than main recorded is put into that report and logged if
      * main did not fail itself; if main failed, it is logged only. Any other throwable of main
@@ -754,17 +761,21 @@ public class JmcModelChecker {
      *     support
      */
     public void replay(JmcTestTarget target) throws JmcCheckerException {
+        replayUnderTheHold(target);
+    }
+
+    private TaskOrMainFailure replayUnderTheHold(JmcTestTarget target) throws JmcCheckerException {
         try (OneCheck.Hold hold = OneCheck.hold()) {
             Runnable end = hold.begin();
             try {
-                replayAlone(target);
+                return replayAlone(target);
             } finally {
                 end.run();
             }
         }
     }
 
-    private void replayAlone(JmcTestTarget target) throws JmcCheckerException {
+    private TaskOrMainFailure replayAlone(JmcTestTarget target) throws JmcCheckerException {
         JmcRuntimeConfiguration runtimeConfig = config.toRuntimeConfiguration();
         emptySolvers();
         OneCheck.beginLimits();
@@ -786,28 +797,31 @@ public class JmcModelChecker {
                 new JmcModelCheckerReport(runtimeConfig.getReportPath());
         // Whether the failure of a task other than main is in the report already: the reset
         // of the iteration forgets the record.
+        Throwable[] cause = new Throwable[1];
         boolean reported = false;
         boolean failed = false;
         try {
             JmcRuntime.initIteration(0, dummyReport);
             runWithinTheBound(target);
-            reported = reportFailureOfATask(dummyReport);
+            reported = reportFailureOfATask(dummyReport, cause);
             JmcRuntime.resetIteration(0);
         } catch (HaltTaskException e) {
-            reportFailureOfATask(dummyReport);
+            reportFailureOfATask(dummyReport, cause);
             LOGGER.debug("Halting execution: due to main thread halted: {}", e.getMessage());
         } catch (HaltExecutionException e) {
             if (e.getClass() == HaltExecutionException.class && e.isReexecutionNeeded()) {
                 // Main did not fail: the failure of another task stays the one reported.
-                reportFailureOfATask(dummyReport);
+                reportFailureOfATask(dummyReport, cause);
                 LOGGER.debug("Halting execution: re-execution requested in a replay");
             } else {
                 failed = true;
                 logFailureOfATask();
+                cause[0] = e.getCause();
                 dummyReport.setErrorMessage(e.getMessage());
                 LOGGER.error("Halting execution: due to exception: {}", e.getMessage());
             }
         } catch (AssertionError e) {
+            cause[0] = e;
             logFailureOfATask();
             dummyReport.setErrorMessage(
                     String.format("Halting execution due to assertion error: %s", e.getMessage()));
@@ -815,11 +829,11 @@ public class JmcModelChecker {
         } catch (HaltCheckerException e) {
             boolean plain = e.getClass() == HaltCheckerException.class;
             if (plain && e.isOkay()) {
-                reportFailureOfATask(dummyReport);
+                reportFailureOfATask(dummyReport, cause);
                 LOGGER.info("Replay completed successfully.");
             } else if (plain
                     && (e.isTimeout() || JmcRuntime.boundMessage() != null)
-                    && (reported || reportFailureOfATask(dummyReport))) {
+                    && (reported || reportFailureOfATask(dummyReport, cause))) {
                 // Out of time, or ended for its number of events, is no failure of main: the
                 // failure of the other task is the one reported.
                 LOGGER.info(
@@ -848,6 +862,9 @@ public class JmcModelChecker {
                 tearDown(dummyReport);
                 if (!failed && dummyReport.getErrorMessage() == null && JmcRefusal.refused() == null) {
                     left = JmcRefusal.plainThreadLeft();
+                    if (left == null) {
+                        left = StaticInitOrder.failedLate();
+                    }
                 }
             } finally {
                 refused = JmcRefusal.end();
@@ -863,6 +880,51 @@ public class JmcModelChecker {
             }
             logLimits(CheckLimits.noted());
         }
+        String message = dummyReport.getErrorMessage();
+        return message == null ? null : new TaskOrMainFailure(message, cause[0]);
+    }
+
+    /** With what a replay failed; the cause can be null. */
+    private record TaskOrMainFailure(String message, Throwable cause) {}
+
+    /**
+     * As {@link #replay}, but throws also for a failure that {@link #replay} only logs: that of a task other than
+     * main, or one that ends the replay. A test that replays an execution then fails for each of them.
+     *
+     * @param target the test target to replay
+     * @throws JmcCheckerException if any task failed, with the error of the task as the cause, or as {@link #replay}
+     */
+    public void replayOrFail(JmcTestTarget target) throws JmcCheckerException {
+        TaskOrMainFailure failure;
+        try {
+            failure = replayUnderTheHold(target);
+        } catch (RuntimeException e) {
+            // A target that calls a method by reflection wraps what the method throws.
+            if (ExceptionUtil.isAssertionError(e)) {
+                String text = JmcRuntime.textOf(ExceptionUtil.withoutReflection(e));
+                throw new JmcCheckerException("Assertion error in the replay: " + text, e);
+            }
+            throw e;
+        }
+        if (failure != null) {
+            throw new JmcCheckerException(failure.message(), failure.cause());
+        }
+        String incomplete = JmcRuntime.incomplete();
+        LOGGER.warn(
+                "The replay ended without a failure: the failure that was stored has not occurred{}",
+                incomplete == null ? "" : " (" + incomplete + ")");
+    }
+
+    /**
+     * Whether {@link #replay} follows the schedule that a failed check has stored. Under a strategy that stores one
+     * but does not read it, a replay is the first execution of the seed, and only a check finds the failure again.
+     *
+     * @return false for such a strategy
+     * @throws JmcCheckerException if the configuration names no valid strategy
+     */
+    public boolean followsStoredSchedule() throws JmcCheckerException {
+        return !(config.toRuntimeConfiguration().getStrategy() instanceof ReplayableSchedulingStrategy strategy)
+                || strategy.followsRecordedTrace();
     }
 
     /**

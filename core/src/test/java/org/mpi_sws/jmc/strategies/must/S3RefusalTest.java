@@ -155,8 +155,11 @@ class S3RefusalTest {
                 c.eval(X.gt(0));
             }
         };
-        S3Support.Run r = failed(run(prog("F10", p), setup()), "a symbolic condition after process", "was blocked");
-        assertEquals(0, r.s.distinctBlockedGraphs() + r.s.distinctCompleteGraphs(), r.text());
+        // The process waits for ever, so nobody asks for the condition.
+        S3Support.Run r = run(prog("F10", p), setup());
+        assertNull(r.thrown, r.text());
+        assertEquals("(0,1)", r.counts(), r.text());
+        assertEquals(0, r.questions, r.text());
         count(prog("F10c", c -> c.send(1, X), p), 2, 0);
     }
 

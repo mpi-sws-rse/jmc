@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import org.junit.jupiter.api.Test;
 import org.mpi_sws.jmc.api.mp.MpProcess;
+import org.mpi_sws.jmc.api.mp.Nondet;
 import org.mpi_sws.jmc.api.util.statements.JmcAssume;
 import org.mpi_sws.jmc.checker.JmcCheckerConfiguration;
 import org.mpi_sws.jmc.checker.JmcFunctionalTestTarget;
@@ -22,9 +23,8 @@ import org.mpi_sws.jmc.strategies.must.MustStrategy;
 
 /**
  * Shared memory that a process writes in a {@code finally} block after its assumption has failed, under {@code must}.
- * {@link MpProcess#assume} stands for a receive that nothing matches: the process waits for ever, the block is no part of
- * the execution, and an access to shared memory in it is refused. After {@link JmcAssume#assume} the block counts as in
- * Java.
+ * The process waits there for ever, and the block is no part of the execution. The same holds after {@link
+ * JmcAssume#assume}.
  */
 public class HaltedProcessMemoryTest {
 
@@ -74,58 +74,118 @@ public class HaltedProcessMemoryTest {
         return new TreeSet<>(seen);
     }
 
-    private static void waitsForEver() {
-        MpProcess.assume(false);
+    /** No process sees the write, whichever assumption has failed. */
+    private static void notSeen(Consumer<Shared> write, ToIntFunction<Shared> read) throws Exception {
+        assertEquals(Set.of(0), read(() -> MpProcess.assume(false), write, read));
+        assertEquals(Set.of(0), read(() -> JmcAssume.assume(false), write, read));
     }
 
-    private static void fails() {
-        JmcAssume.assume(false);
+    @Test
+    void aField() throws Exception {
+        notSeen(s -> s.field = 1, s -> s.field);
     }
 
-    /** As a send there: refused by name, because Java never comes to the block. */
-    private static void refused(String what, Consumer<Shared> write) {
+    @Test
+    void anElement() throws Exception {
+        notSeen(s -> s.array[1] = 1, s -> s.array[1]);
+    }
+
+    @Test
+    void anAtomicThatIsSet() throws Exception {
+        notSeen(s -> s.atomic.set(1), s -> s.atomic.get());
+    }
+
+    @Test
+    void anAtomicThatIsUpdated() throws Exception {
+        notSeen(s -> s.atomic.incrementAndGet(), s -> s.atomic.get());
+    }
+
+    static final class Statics {
+        static int first;
+        static int second;
+        static int third;
+    }
+
+    /** Runs a daemon that waits for ever and writes in its {@code finally} block. */
+    private static MustStrategy afterRunMain(Runnable write, Runnable other, Runnable after) throws Exception {
+        String reportPath = "build/test-results/jmc-report-halted-memory";
+        MustStrategy s = MustStrategy.create(1L, reportPath);
+        Runnable program =
+                () -> {
+                    MpProcess.spawnDaemon(
+                            () -> {
+                                try {
+                                    MpProcess.assume(false);
+                                } finally {
+                                    write.run();
+                                }
+                            });
+                    MpProcess.spawn("b", other).await();
+                };
+        new JmcModelChecker(
+                        new JmcCheckerConfiguration.Builder()
+                                .strategyType("must")
+                                .strategyConstructor(c -> s)
+                                .numIterations(0)
+                                .timeout(Duration.ofSeconds(60))
+                                .seed(1L)
+                                .reportPath(reportPath)
+                                .build())
+                .check(
+                        new JmcFunctionalTestTarget(
+                                "halted-memory",
+                                () -> {
+                                    MpProcess.runMain(program);
+                                    after.run();
+                                }));
+        return s;
+    }
+
+    /**
+     * The write to a static field is in memory before the strategy is told of it, so a use by another process is
+     * refused.
+     */
+    private static void refused(String text, Runnable write, Runnable other, Runnable after) {
         JmcCheckerException e =
-                assertThrows(
-                        JmcCheckerException.class,
-                        () -> read(HaltedProcessMemoryTest::waitsForEver, write, s -> s.field));
-        assertTrue(e.getMessage().contains("task m/0 raised " + what + " after process m/0 was blocked"), e.getMessage());
+                assertThrows(JmcCheckerException.class, () -> afterRunMain(write, other, after));
+        assertTrue(e.getMessage().contains("ownership") && e.getMessage().contains(text), e.getMessage());
     }
 
+    /** Main reads after the last process has ended, when the daemon has been stopped. */
     @Test
-    void aFieldWrittenWhileTheProcessWaitsForEver() {
-        refused("a write to shared memory", s -> s.field = 1);
+    void aStaticFieldThatMainReadsAfterRunMain() {
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        refused(
+                "process main read static field",
+                () -> Statics.first = 1,
+                () -> { },
+                () -> seen.add(Statics.first));
     }
 
+    /** No initializer sets the field again before the next execution. */
     @Test
-    void anElementWrittenWhileTheProcessWaitsForEver() {
-        // The array itself is read first.
-        refused("a read of shared memory", s -> s.array[1] = 1);
+    void aStaticFieldInTheNextExecution() {
+        Set<Integer> seen = new ConcurrentSkipListSet<>();
+        refused(
+                "wrote static field",
+                () -> Statics.second = 1,
+                () -> {
+                    seen.add(Statics.second);
+                    Nondet.chooseBoolean();
+                },
+                () -> { });
+        assertEquals(Set.of(0), new TreeSet<>(seen));
     }
 
+    /** Nobody else uses the field, so nobody sees the write. */
     @Test
-    void anAtomicSetWhileTheProcessWaitsForEver() {
-        refused("a read of shared memory", s -> s.atomic.set(1));
+    void aStaticFieldOfTheStoppedProcessOnly() throws Exception {
+        assertTrue(afterRunMain(() -> Statics.third = 1, Nondet::chooseBoolean, () -> { }).exhausted());
     }
 
+    /** The control: without an assumption that fails, the write is seen. */
     @Test
-    void anAtomicUpdatedWhileTheProcessWaitsForEver() {
-        refused("a read of shared memory", s -> s.atomic.incrementAndGet());
-    }
-
-    /** The program sees 0 before the write and 1 after it. */
-    @Test
-    void aFieldWrittenAfterAFailedAssumptionCounts() throws Exception {
-        assertEquals(Set.of(0, 1), read(HaltedProcessMemoryTest::fails, s -> s.field = 1, s -> s.field));
-    }
-
-    @Test
-    void anElementWrittenAfterAFailedAssumptionCounts() throws Exception {
-        assertEquals(Set.of(0, 1), read(HaltedProcessMemoryTest::fails, s -> s.array[1] = 1, s -> s.array[1]));
-    }
-
-    @Test
-    void anAtomicUpdatedAfterAFailedAssumptionCounts() throws Exception {
-        assertEquals(
-                Set.of(0, 1), read(HaltedProcessMemoryTest::fails, s -> s.atomic.incrementAndGet(), s -> s.atomic.get()));
+    void withoutAFailedAssumption() throws Exception {
+        assertEquals(Set.of(0, 1), read(() -> JmcAssume.assume(true), s -> s.field = 1, s -> s.field));
     }
 }

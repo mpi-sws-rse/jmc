@@ -228,6 +228,11 @@ public class MustStrategy extends TrackActiveTasksStrategy
     }
 
     @Override
+    public boolean repeatsExecutions() {
+        return true;
+    }
+
+    @Override
     public boolean knowsUpdateEvents() {
         return true;
     }
@@ -565,6 +570,12 @@ public class MustStrategy extends TrackActiveTasksStrategy
      * message-passing operation may run (no stack item may snapshot a graph that holds a Block).
      */
     private Long firstBlocked;
+    /**
+     * The processes that wait for ever and that JMC has stopped so that the iteration can end. In the program none of
+     * their code runs any more; what still runs here (a {@code finally} block, a handler that catches the stop) is no
+     * part of the execution.
+     */
+    private final Set<Long> stopped = new HashSet<>();
 
     // across iterations
     /**
@@ -1508,6 +1519,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         }
         inGuard = false;
         firstBlocked = null;
+        stopped.clear();
         mainDraining = false;
         drainRaised = false;
         failureToMain = false;
@@ -1559,7 +1571,8 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (iterationListener != null) {
             iterationListener.eventRaised(event);
         }
-        if (!collided && (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT
+        boolean ofAStopped = !collided && !inGuard && isOfAStoppedProcess(event);
+        if (!collided && (event.getType() == JmcRuntimeEvent.Type.MP_CONSTRAINT_EVENT && !ofAStopped
                 || isLegacySymbolic(event.getType()))) {
             // First, before anything of the iteration changes; a guard on the scheduler thread has no task either.
             // After a collision the iteration is no execution of the program, and the event is ignored like any other.
@@ -1575,7 +1588,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
             }
         }
         if (event.getType() == JmcRuntimeEvent.Type.MP_ASSERT_FAILED_EVENT) {
-            if (!collided) {
+            if (!collided && !ofAStopped) {
                 onAssertFailed(event);
             }
             return;
@@ -1585,6 +1598,10 @@ public class MustStrategy extends TrackActiveTasksStrategy
             // any process is an error of the iteration).
             failureToMain = false;
             throw HaltExecutionException.error("must: " + fault);
+        }
+        if (ofAStopped) {
+            ofAStoppedProcess(event);
+            return;
         }
         refuseAfterFinalRequest(event);
         super.updateEvent(event);
@@ -3538,6 +3555,7 @@ public class MustStrategy extends TrackActiveTasksStrategy
         if (firstBlocked == null) {
             firstBlocked = t;
         }
+        stopped.add(t);
         if (!iterationBlocked && countsBlocking(t)) {
             iterationBlocked = true;
             blockedIterations++;
@@ -3803,6 +3821,62 @@ public class MustStrategy extends TrackActiveTasksStrategy
     private static boolean isRequest(JmcRuntimeEvent event) {
         return createsItems(event) || event.getType() == JmcRuntimeEvent.Type.MP_RECV_REQUEST_EVENT
                 && Boolean.TRUE.equals(optParam(event, "assume"));
+    }
+
+    /** Whether an event comes from a process of {@link #stopped}, or is the start of a process by one. */
+    private boolean isOfAStoppedProcess(JmcRuntimeEvent event) {
+        if (stopped.isEmpty()) {
+            return false;
+        }
+        Long by = event.getType() == JmcRuntimeEvent.Type.START_EVENT ? event.getParam("startedBy") : event.getTaskId();
+        return by != null && stopped.contains(stableOfRuntime.get(by));
+    }
+
+    /**
+     * Takes an event of a stopped process, or the start of a process by one. Nothing is added to the graph.
+     *
+     * @throws HaltExecutionException for a write to a static field that another process uses
+     * @throws HaltTaskException if the event needs an answer or would be seen by another process: the process is
+     *     stopped again, or the new one before its code runs
+     */
+    private void ofAStoppedProcess(JmcRuntimeEvent event) throws HaltTaskException, HaltExecutionException {
+        long runtimeTask = event.getTaskId();
+        switch (event.getType()) {
+            case START_EVENT -> {
+                super.updateEvent(event);
+                Long task = stableOfRuntime.get(runtimeTask);
+                if (task != null) {
+                    // In the program it is never started, and is reported so if it was only created.
+                    stopped.add(task);
+                }
+                throw HaltTaskException.blocked(runtimeTask);
+            }
+            case READ_EVENT, WRITE_EVENT -> {
+                // The event of a write to a static field follows the write, so that is in memory already.
+                if (event.getType() == JmcRuntimeEvent.Type.WRITE_EVENT && optParam(event, "instance") == null
+                        && (memory ? !isProgramLocation(event) : ownership)) {
+                    checkOwnership(event, stableOfRuntime.get(runtimeTask));
+                }
+                if (!inAStaticInitializer()) {
+                    throw HaltTaskException.blocked(runtimeTask);
+                }
+                // A stop there would leave the class failed for the rest of the JVM.
+                super.updateEvent(event);
+            }
+            case MP_SEND_EVENT, MP_RECV_REQUEST_EVENT, ND_EVENT, MP_CONSTRAINT_EVENT, TASK_CREATED_EVENT,
+                    REACTIVE_EVENT_RANDOM_VALUE -> throw HaltTaskException.blocked(runtimeTask);
+            case FINISH_EVENT -> {
+                super.updateEvent(event);
+                unfinished.remove(stableOfRuntime.get(runtimeTask));
+            }
+            default -> super.updateEvent(event);
+        }
+    }
+
+    /** Whether the calling thread runs a static initializer: for the JVM, or a copy that the agent has made of it. */
+    private static boolean inAStaticInitializer() {
+        return StackWalker.getInstance().walk(frames -> frames.map(StackWalker.StackFrame::getMethodName)
+                .anyMatch(m -> m.equals("<clinit>") || m.startsWith("$staticInit") || m.startsWith("$jmc$staticInit")));
     }
 
     /** The fault of a message-passing operation, or of an access to shared memory, after the iteration's first Block. */

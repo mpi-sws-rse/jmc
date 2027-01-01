@@ -31,6 +31,7 @@ public final class JmcOutsideUseRecordScenarios {
     private static final String SUB = "outside/Sub";
     private static final String MID = "outside/Mid";
     private static final String OWNER = "inside/Owner";
+    private static final String FACE = "inside/Face";
     private static final String INT = "I";
 
     private static final int CLASS = Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER;
@@ -164,6 +165,10 @@ public final class JmcOutsideUseRecordScenarios {
             case "shown-before":
                 shownBefore();
                 break;
+            case "subclass":
+                program().without(SUB, type(SUB, OWNER)).show(SUB);
+                record("SUB");
+                break;
             case "superclass-shown-before":
                 superclassShownBefore();
                 break;
@@ -196,11 +201,10 @@ public final class JmcOutsideUseRecordScenarios {
                 hookNeverShown(OWNER, withValue(OWNER, OBJECT), type(SUB, OWNER));
                 break;
             case "hook-never-shown-interface":
-                String face = "inside/Face";
                 hookNeverShown(
-                        face,
-                        new Source(INTERFACE, face, OBJECT).bytes(),
-                        type(SUB, OBJECT, face));
+                        FACE,
+                        new Source(INTERFACE, FACE, OBJECT).bytes(),
+                        type(SUB, OBJECT, FACE));
                 break;
             case "hook-shown":
                 hookShown();
@@ -288,6 +292,10 @@ public final class JmcOutsideUseRecordScenarios {
                 break;
             case "loader-error":
                 loaderError();
+                break;
+            case "loader-error-superclass":
+                new ThrowingProgram().without(SUB, type(SUB, OWNER)).show(SUB);
+                record("SUB");
                 break;
             case "precedence":
                 precedence();
@@ -406,7 +414,10 @@ public final class JmcOutsideUseRecordScenarios {
         record("MID");
     }
 
-    /** One class without the field, one that hides it, and one that inherits a constant. */
+    /**
+     * One class without the field, one that inherits a constant, and one that hides the field of
+     * its superclass.
+     */
     private static void lateNoUse() {
         String plain = "outside/Plain";
         String hiding = "outside/Hiding";
@@ -425,7 +436,7 @@ public final class JmcOutsideUseRecordScenarios {
                         .without(constant, type(constant, constants));
         program.show(READER);
         record("READER");
-        for (String type : new String[] {plain, hiding, constant}) {
+        for (String type : new String[] {plain, constant, hiding}) {
             program.show(type);
             record(type.substring("outside/".length()).toUpperCase());
         }
@@ -461,9 +472,22 @@ public final class JmcOutsideUseRecordScenarios {
         record("SUB");
     }
 
+    /** A program with the interface {@code inside.Face}, which declares {@code value}. */
+    private static Program programWithFace() {
+        int access = STATIC | Opcodes.ACC_FINAL;
+        return new Program(null)
+                .with(
+                        FACE,
+                        new Source(INTERFACE, FACE, OBJECT)
+                                .field(access, "value", INT, null)
+                                .bytes());
+    }
+
     private static void shownBefore() {
         Program program =
-                program().without(READER, reader(SUB)).without(SUB, type(SUB, OWNER));
+                programWithFace()
+                        .without(READER, reader(SUB))
+                        .without(SUB, type(SUB, OBJECT, FACE));
         program.show(SUB);
         record("SUB");
         program.show(READER);
@@ -472,10 +496,10 @@ public final class JmcOutsideUseRecordScenarios {
 
     private static void superclassShownBefore() {
         Program program =
-                program()
+                programWithFace()
                         .without(READER, reader(SUB))
                         .without(SUB, type(SUB, MID))
-                        .without(MID, type(MID, OWNER));
+                        .without(MID, type(MID, OBJECT, FACE));
         program.show(MID);
         program.show(READER);
         record("READER");
@@ -534,12 +558,15 @@ public final class JmcOutsideUseRecordScenarios {
         record("READER");
     }
 
-    /** Shows a readable reader and, without readable members, the class that it names. */
+    /**
+     * Shows a readable reader and, without readable members, the class that it names. That class
+     * extends no class inside; this can be read, but not that it has no such field itself.
+     */
     private static void subWithoutMembers(String first, String second) {
         Program program =
                 program()
                         .without(READER, reader(SUB))
-                        .without(SUB, cutOff(type(SUB, OWNER)));
+                        .without(SUB, cutOff(type(SUB, OBJECT)));
         for (String type : new String[] {first, second}) {
             program.show(type);
             record(type.substring("outside/".length()).toUpperCase());
@@ -566,9 +593,13 @@ public final class JmcOutsideUseRecordScenarios {
         record("HOOK");
     }
 
+    /** {@code Owner} has no static state here, so its subclass is supported. */
     private static void hookShown() throws Exception {
         JmcOutsideUseScan.start(INSIDE, true);
-        Program program = program().with(SUB, type(SUB, OWNER));
+        Program program =
+                new Program(null)
+                        .with(OWNER, type(OWNER, OBJECT))
+                        .with(SUB, type(SUB, OWNER));
         JmcOutsideUseScan.shownInside(program, "inside.Owner");
         JmcOutsideUseScan.check(program.load(SUB));
         record("HOOK");
@@ -592,8 +623,12 @@ public final class JmcOutsideUseRecordScenarios {
 
     private static void noPackages() throws Exception {
         JmcOutsideUseScan.start(INSIDE, false);
+        String plain = "inside/Plain";
         Program program =
-                program().with(READER, reader(OWNER)).with(SUB, type(SUB, OWNER));
+                program()
+                        .with(plain, type(plain, OBJECT))
+                        .with(READER, reader(OWNER))
+                        .with(SUB, type(SUB, plain));
         JmcOutsideUseScan.checkLoadedBefore(program.load(OWNER));
         JmcOutsideUseScan.check(program.load(OWNER));
         JmcOutsideUseScan.check(program.load(SUB));
