@@ -19,9 +19,9 @@ import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
  * What only the list for Java refuses in the Scala library if the library is instrumented. No visitor
- * for Scala is involved, so a change of that list could make one of these silent. For {@code TrieMap} see
- * {@link ScalaTrieMapTest#ifItIsInstrumented}. The strategy does not matter, whether random, pct or
- * trust: the refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
+ * for Scala is involved, so a change of that list could make one of these silent. The strategy does not
+ * matter, whether random, pct or trust: the refusal comes before any event. The classes are those of
+ * {@link ScalaClassFiles}.
  */
 class ScalaJavaListTest {
 

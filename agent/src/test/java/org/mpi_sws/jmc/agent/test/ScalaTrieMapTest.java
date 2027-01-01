@@ -3,24 +3,22 @@ package org.mpi_sws.jmc.agent.test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Constructor;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.mpi_sws.jmc.checker.exceptions.JmcUnsupportedFeatureException;
 
 /**
- * {@code TrieMap} is refused by name if the agent does not instrument it or a class of its nodes, since
- * a check would not see the order of its operations. With all of them instrumented, the list for Java
- * refuses what it uses. The strategy does not matter, whether random, pct or trust: the refusal comes
- * before any event. The classes are those of {@link ScalaClassFiles}.
+ * {@code TrieMap} is refused by name under every option of the agent, whether the library is
+ * instrumented, left out or instrumented in part. The strategy does not matter, whether random, pct or
+ * trust: the refusal comes before any event. The classes are those of {@link ScalaClassFiles}.
  */
 class ScalaTrieMapTest {
 
@@ -117,7 +115,7 @@ class ScalaTrieMapTest {
     private static Map<String, Callable<?>> iterations(ScalaClassFiles library) throws Exception {
         Object iterator = library.make(ScalaClassFiles.TRIE_MAP_ITERATOR);
         Map<String, Callable<?>> calls = new LinkedHashMap<>();
-        for (String name : new String[] {"hasNext", "next", "subdivide"}) {
+        for (String name : new String[] {"hasNext", "next", "advance", "subdivide"}) {
             var found = ScalaClassFiles.calls(iterator, name);
             assertEquals(1, found.size(), name);
             calls.put(name + " of the iterator", found.get(0));
@@ -137,9 +135,8 @@ class ScalaTrieMapTest {
                     thrown.getClass(),
                     place + ": " + thrown);
             String message = thrown.getMessage();
-            assertTrue(message.startsWith("not supported: "), message);
-            assertTrue(message.contains(NAME), message);
-            // With the library instrumented the map is refused too, so the text must not advise it.
+            assertTrue(message.startsWith("not supported: " + NAME), message);
+            // No option makes the map usable in a check, so the text must not advise one.
             assertFalse(message.contains("scalaLibrary"), message);
             assertFalse(message.contains("not instrumented"), message);
             assertEquals(before, ScalaClassFiles.count(), place + ": the library has gone on");
@@ -166,40 +163,55 @@ class ScalaTrieMapTest {
         refused(iterations(new ScalaClassFiles(options)));
     }
 
-    /** Refused by the list for Java, as without the refusal by name. */
-    @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "instrumentingPackages=com.example,scalaLibrary=true",
+    /**
+     * The settings in which the map and the classes {@code INodeBase}, {@code INode} and {@code
+     * MainNode} are instrumented. In the one that names only {@code TrieMap}, {@code INode} and {@code
+     * MainNode}, the classes of the package that do not start with one of these names, such as {@code
+     * CNodeBase}, are not. The last one names every class of the package; a prefix covers the companion
+     * object and the nested classes too.
+     */
+    static Stream<String> instrumented() {
+        String program = "instrumentingPackages=com.example";
+        String everyClass =
+                Stream.of(
+                                "BasicNode",
+                                "CNode",
+                                "CNodeBase",
+                                "FailedNode",
+                                "Gen",
+                                "INode",
+                                "INodeBase",
+                                "KVNode",
+                                "LNode",
+                                "MainNode",
+                                "Map",
+                                "RDCSS_Descriptor",
+                                "SNode",
+                                "TNode",
+                                "TrieMap",
+                                "TrieMapIterator",
+                                "TrieMapSerializationEnd")
+                        .map(name -> ";scala.collection.concurrent." + name)
+                        .collect(Collectors.joining());
+        return Stream.of(
+                program + ",scalaLibrary=true",
                 "scalaLibrary=true",
-                "instrumentingPackages=com.example;scala.collection.concurrent.",
-                "instrumentingPackages=com.example;scala.collection.concurrent.TrieMap;"
-                        + "scala.collection.concurrent.INode;scala.collection.concurrent.MainNode",
-                "instrumentingPackages=com.example,scalaLibrary=true,excludedPackages=scala.concurrent.",
-                "instrumentingPackages=com.example,scalaLibrary=true,jmcManagedStatics=on"
-            })
+                program + ";scala.collection.concurrent.",
+                program
+                        + ";scala.collection.concurrent.TrieMap;scala.collection.concurrent.INode"
+                        + ";scala.collection.concurrent.MainNode",
+                program + ",scalaLibrary=true,excludedPackages=scala.concurrent.",
+                program + ",scalaLibrary=true,jmcManagedStatics=on",
+                program + everyClass);
+    }
+
+    /** The same refusals, and by name too, not by the list for Java. */
+    @ParameterizedTest
+    @MethodSource("instrumented")
     void ifItIsInstrumented(String options) throws Exception {
         ScalaClassFiles library = new ScalaClassFiles(options);
-        for (Map.Entry<String, Callable<?>> entry : creations(library).entrySet()) {
-            int before = ScalaClassFiles.count();
-            Throwable thrown = ScalaClassFiles.thrownInACheck(entry.getValue());
-            assertNotNull(thrown, "not refused: " + entry.getKey());
-            assertEquals(JmcUnsupportedFeatureException.class, thrown.getClass(), thrown.toString());
-            assertTrue(
-                    thrown.getMessage()
-                            .startsWith(
-                                    "not supported: java.util.concurrent.atomic."
-                                            + "AtomicReferenceFieldUpdater.newUpdater"),
-                    thrown.getMessage());
-            assertEquals(before, ScalaClassFiles.count(), entry.getKey());
-        }
-        // The model has no updater in its operations, so nothing refuses them.
-        Map<String, Callable<?>> others = operations(library);
-        others.putAll(iterations(library));
-        for (Map.Entry<String, Callable<?>> entry : others.entrySet()) {
-            int before = ScalaClassFiles.count();
-            assertNull(ScalaClassFiles.thrownInACheck(entry.getValue()), entry.getKey());
-            assertEquals(before + 1, ScalaClassFiles.count(), entry.getKey());
-        }
+        refused(creations(library));
+        refused(operations(library));
+        refused(iterations(library));
     }
 }
