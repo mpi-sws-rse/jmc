@@ -172,11 +172,10 @@ of the same name. The report of a check names two limits (`getLimits()`, and a w
 As in the JDK, `toString()` of a thread leaves out the thread group once the thread has ended. If the thread is not
 joined before, the text can differ when an execution is repeated, and the report does not say so.
 
-In main, in a thread of a pool and in a process of the message-passing API, each call of `Thread.currentThread()` in
-instrumented code returns a new object, with another `hashCode()` and `getId()`. A program that compares these objects
-or ids, for example in a lock of its own that remembers its owner, or that uses them as keys of a map, can be reported
-wrongly, hang, or pass although it fails. Threads that instrumented code creates and starts itself are not affected,
-nor is `ReentrantLock`.
+`Thread.currentThread()` in instrumented code gives a task the same object during its whole life, also in main, in a
+thread of a pool and in a process of the message-passing API. Code that is not instrumented, and the code of an enum,
+gets the JVM's own thread instead, which can be another object with another `getId()`. A program that compares the two
+can be reported wrongly, or pass although it fails.
 
 ## Collections
 
