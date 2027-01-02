@@ -16,6 +16,7 @@
 # <module>/build/test-selection:
 #
 #   found, ran, problems   the tests to run, those that started, and what went wrong
+#   out-of-time            the tests that did not run, or not to their end, because the budget was used up
 #   skipped                the tests, or rows of them, that are in the results as skipped, of classes that started
 #   logs/                  the output of each invocation, with what the tests have printed
 #   results/               the results of JUnit for each invocation
@@ -24,6 +25,9 @@
 #
 # PER_TEST_TIMEOUT (600 s) ends a test that hangs. TOTAL_BUDGET (10800 s) bounds the whole run of "each": no further
 # test starts after it, and the last one is cut short.
+#
+# Exit codes: 0 if all tests passed, 1 if something went wrong, 2 for wrong arguments, and 3 if nothing went wrong in
+# the tests that ran, but the budget was used up before all of them had run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-}"
@@ -93,9 +97,14 @@ JMC_TESTS_RUN="$PWD/$OUT/started"
 export JMC_TESTS_RUN
 : > "$JMC_TESTS_RUN"
 : > "$OUT/problems"
+: > "$OUT/out-of-time"
 problem() {
   echo ">>> $1"
   echo "  - $1" >> "$OUT/problems"
+}
+out_of_time() {
+  echo ">>> $1"
+  echo "  - $1" >> "$OUT/out-of-time"
 }
 
 # A test that prints without end must not fill the artifacts: the first and the last 5 MB of its output stay.
@@ -146,6 +155,11 @@ invoke() {
   keep "$written" "$kept"
   if [ "$rc" = 0 ] && ls "$kept"/TEST-*.xml > /dev/null 2>&1; then
     echo "passed ($((SECONDS - start)) s): $name"
+    return
+  fi
+  # Cut short by the budget, and no row of it has failed before: that says nothing about the test.
+  if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ "$limit" -lt "$PER_TEST_TIMEOUT" ] && [ -z "$failed" ]; then
+    out_of_time "cut short after ${limit}s, the budget of ${TOTAL_BUDGET}s is used up: $name"
     return
   fi
   case "$rc" in
@@ -203,7 +217,7 @@ case "$MODE" in
     while read -r TEST <&3; do
       next_limit
       if [ "$LIMIT" = 0 ]; then
-        problem "not run, the budget of ${TOTAL_BUDGET}s is used up: $TEST"
+        out_of_time "not run, the budget of ${TOTAL_BUDGET}s is used up: $TEST"
       else
         invoke "$TEST" "$LIMIT" test --tests "${TEST/\#/.}"
       fi
@@ -212,8 +226,9 @@ case "$MODE" in
 esac
 
 sort -u "$JMC_TESTS_RUN" > "$OUT/ran"
+sed 's/.*: //' "$OUT/problems" "$OUT/out-of-time" > "$OUT/named"
 while read -r TEST; do
-  sed 's/.*: //' "$OUT/problems" | grep -qxF "$TEST" || problem "found by JUnit, but no test of it started: $TEST"
+  grep -qxF "$TEST" "$OUT/named" || problem "found by JUnit, but no test of it started: $TEST"
 done < <(comm -23 "$OUT/found" "$OUT/ran")
 while read -r TEST; do
   case "$TEST" in
@@ -246,8 +261,16 @@ if [ -s "$OUT/skipped" ]; then
   head -n 50 "$OUT/skipped" | cut -c 1-300 | sed 's/^/  skipped: /'
   [ "$(wc -l < "$OUT/skipped")" -le 50 ] || echo "  and more, see $OUT/skipped"
 fi
+cat "$OUT/problems" "$OUT/out-of-time"
+LATE=$(wc -l < "$OUT/out-of-time")
 if [ -s "$OUT/problems" ]; then
-  cat "$OUT/problems"
+  [ "$LATE" = 0 ] || echo "OUT OF TIME too: $LATE tests did not run to their end."
+  echo "FAILED, see the list above."
   exit 1
+fi
+if [ "$LATE" != 0 ]; then
+  echo "OUT OF TIME: no test has failed, but the budget of ${TOTAL_BUDGET}s was used up before $LATE of" \
+    "$(wc -l < "$OUT/found") tests had run to their end. They have shown nothing."
+  exit 3
 fi
 echo "All tests passed."
