@@ -23,8 +23,8 @@
 #
 # The files are numbered in the order of the invocations.
 #
-# PER_TEST_TIMEOUT (600 s) ends a test that hangs. TOTAL_BUDGET (10800 s) bounds the whole run of "each": no further
-# test starts after it, and the last one is cut short.
+# PER_TEST_TIMEOUT (600 s) ends a test that hangs. TOTAL_BUDGET (10800 s) bounds the whole run of "each" and of
+# "launcher": no further invocation starts after it, and the last one is cut short.
 #
 # Exit codes: 0 if all tests passed, 1 if something went wrong, 2 for wrong arguments, and 3 if nothing went wrong in
 # the tests that ran, but the budget was used up before all of them had run.
@@ -157,14 +157,23 @@ invoke() {
     echo "passed ($((SECONDS - start)) s): $name"
     return
   fi
-  # Cut short by the budget, and no row of it has failed before: that says nothing about the test.
-  if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ "$limit" -lt "$PER_TEST_TIMEOUT" ] && [ -z "$failed" ]; then
-    out_of_time "cut short after ${limit}s, the budget of ${TOTAL_BUDGET}s is used up: $name"
+  # Cut short by the budget, and no row of it has failed before: that is no failure of the test. The budget is used up
+  # then; a process that something else has killed ends with 137 as well.
+  if { [ "$rc" = 124 ] || [ "$rc" = 137 ]; } && [ "$limit" -lt "$PER_TEST_TIMEOUT" ] && [ -z "$failed" ] \
+    && [ "$SECONDS" -ge "$TOTAL_BUDGET" ]; then
+    out_of_time "cut short after ${limit}s (see $log), the budget of ${TOTAL_BUDGET}s is used up: $name"
     return
   fi
   case "$rc" in
     0) problem "no result was written: $name" ;;
-    124 | 137) problem "timeout after ${limit}s: $name" ;;
+    124) problem "timeout after ${limit}s: $name" ;;
+    137)
+      if [ $((SECONDS - start)) -ge "$limit" ]; then
+        problem "timeout after ${limit}s: $name"
+      else
+        problem "killed after $((SECONDS - start))s (exit 137): $name"
+      fi
+      ;;
     *) problem "failed (exit $rc): $name" ;;
   esac
   # An invocation of many tests has failed: the summary names them.
@@ -203,6 +212,8 @@ next_limit() {
   [ "$LIMIT" -gt 0 ] || LIMIT=0
 }
 
+# The invocations: one per test, or one per class.
+if [ "$MODE" = launcher ]; then RUNS=$OUT/classes; else RUNS=$OUT/found; fi
 case "$MODE" in
   read-values)
     # By name, because the engine of JMC would run the methods with @Disabled too.
@@ -213,7 +224,6 @@ case "$MODE" in
     invoke agent 1800 test
     ;;
   *)
-    if [ "$MODE" = each ]; then RUNS=$OUT/found; else RUNS=$OUT/classes; fi
     while read -r TEST <&3; do
       next_limit
       if [ "$LIMIT" = 0 ]; then
@@ -226,9 +236,12 @@ case "$MODE" in
 esac
 
 sort -u "$JMC_TESTS_RUN" > "$OUT/ran"
-sed 's/.*: //' "$OUT/problems" "$OUT/out-of-time" > "$OUT/named"
+sed 's/.*: //' "$OUT/out-of-time" > "$OUT/late"
+sed 's/.*: //' "$OUT/problems" | cat - "$OUT/late" > "$OUT/named"
 while read -r TEST; do
-  grep -qxF "$TEST" "$OUT/named" || problem "found by JUnit, but no test of it started: $TEST"
+  # An invocation of the launcher mode is a whole class.
+  grep -qxF "$TEST" "$OUT/named" || grep -qxF "${TEST%%[#$]*}" "$OUT/late" \
+    || problem "found by JUnit, but no test of it started: $TEST"
 done < <(comm -23 "$OUT/found" "$OUT/ran")
 while read -r TEST; do
   case "$TEST" in
@@ -264,13 +277,13 @@ fi
 cat "$OUT/problems" "$OUT/out-of-time"
 LATE=$(wc -l < "$OUT/out-of-time")
 if [ -s "$OUT/problems" ]; then
-  [ "$LATE" = 0 ] || echo "OUT OF TIME too: $LATE tests did not run to their end."
+  [ "$LATE" = 0 ] || echo "OUT OF TIME too: $LATE of $(wc -l < "$RUNS") invocations did not run to their end."
   echo "FAILED, see the list above."
   exit 1
 fi
 if [ "$LATE" != 0 ]; then
   echo "OUT OF TIME: no test has failed, but the budget of ${TOTAL_BUDGET}s was used up before $LATE of" \
-    "$(wc -l < "$OUT/found") tests had run to their end. They have shown nothing."
+    "$(wc -l < "$RUNS") invocations (one per test, or per class for launcher) had run to their end."
   exit 3
 fi
 echo "All tests passed."
