@@ -132,6 +132,24 @@ agent-test:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
 
+plugin-test:
+  # The tests of the Gradle plugin (module gradle-plugin). The job also fails if there is no test result. Only this job
+  # downloads the compiler of the Kotlin plugin 2.4.20-RC and version 2.4.10 of Kotlin's standard library.
+  stage: test
+  timeout: 30m
+  script:
+    - ./gradlew --no-daemon :gradle-plugin:test
+    - ls gradle-plugin/build/test-results/test/TEST-*.xml
+  artifacts:
+    when: always
+    paths:
+      - gradle-plugin/build/test-results/test/
+    reports:
+      junit: gradle-plugin/build/test-results/test/TEST-*.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+
 spark-test:
   # A race in Spark's BlockInfoManager (module spark-test). Some tests have to fail with the class that Spark has
   # published, with the texts in expected-failures.txt; all have to pass with the repaired class. The job fails if a
