@@ -65,7 +65,8 @@ test:
   timeout: 3h 10m
   # The tests are those JUnit finds. The job also fails if one of them did not run. The output of each test, and the
   # lists of the tests found, run and failed, are in the artifacts. Each of the parallel jobs runs one part.
-  parallel: 3
+  # A part has 3 hours (see the script). If that is not enough, the script says so and ends with exit code 3.
+  parallel: 6
   script:
     - bash ./scripts/integration-tests.sh each "$CI_NODE_INDEX/$CI_NODE_TOTAL"
   cache:
